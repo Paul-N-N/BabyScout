@@ -66,7 +66,7 @@ class PicoConnection:
             if status != last_status:
                 print(f"status: {status}")
                 last_status = status
-            time.sleep(2)
+            time.sleep(0.5)  # 0.5 s poll: joins finish sooner and failures are detected sooner
         if self.wlan.isconnected():
             print("WLAN Connected")
             print(self.wlan.ifconfig())

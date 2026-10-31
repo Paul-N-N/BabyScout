@@ -72,7 +72,9 @@ def ensure_wifi():
     -> IP). Returns True when joined, else None.
     """
     global _wifi_ok_reported
+    global _wifi_rounds_failed
     if pico_connection.wlan.isconnected():
+        _wifi_rounds_failed = 0
         if not _wifi_ok_reported:
             log("WiFi OK " + str(pico_connection.wlan.ifconfig()))
             _wifi_ok_reported = True
@@ -100,6 +102,7 @@ def ensure_wifi():
         if pico_connection.connect_to_access_point(ssid, password, timeout=10, warmup=warmup):
             # connect_to_access_point already printed "WLAN Connected" + the IP.
             _wifi_ok_reported = True
+            _wifi_rounds_failed = 0
             display.text("WiFi", pico_connection.wlan.ifconfig()[0])
             return True
     display.text("WiFi", "retry shortly")
@@ -456,6 +459,7 @@ def _handle_action(action, label):
 # re-fire until the button is released. This is what fixes "it hangs after
 # pressing". A quick tap is still rejected via MIN_HOLD_MS.
 def button_pressed():
+    global _wifi_rounds_failed
     # Baseline each button on its ACTUAL level at startup, not an assumed low.
     # A button that is already held / reading high the instant we start - e.g. a
     # finger still on it from just before a Ctrl+C + re-run, or a loose contact -
@@ -565,7 +569,7 @@ def button_pressed():
         # if it was started on a phone - the Pico has no clock - just the fact
         # that it is running). Status messages (note()) hold the screen first.
         if (active_timer is not None
-                and time.ticks_ms() >= note_hold_until):
+                and time.ticks_diff(time.ticks_ms(), note_hold_until) >= 0):
             if active_timer["start_ms"] is not None:
                 tick = time.ticks_diff(time.ticks_ms(), active_timer["start_ms"])
                 if (tick // 1000) != last_tick_second:
@@ -575,13 +579,28 @@ def button_pressed():
                 last_tick_second = -2
                 display.text(active_timer["label"], "from the app")
 
-        # --- Display: catch timers started/ended elsewhere -------------------
-        # One small GET /timers every 20 s (not during the 5 s after a press,
-        # so it can't clobber an in-flight action or its result message).
+        # --- Housekeeping every 20 s (skipped for 5 s after a press, so it
+        # can't clobber an in-flight action or its result message) ----------
+        # First: notice a DROPPED WiFi. After boot nothing else watches the
+        # radio - without this, a router reboot leaves the "ready" LED + a
+        # stale screen, and the next press blocks ~15 s on the API timeout
+        # before failing. ensure_wifi() is just an isconnected() read when the
+        # link is up, so this costs nothing normally; when it's down it
+        # re-scans + rejoins with the same escalating warm-up as at boot and
+        # shows each stage on the screen (and the warm-up counter keeps
+        # escalating across rounds while it stays down).
+        # Then, only when the link is up: one small GET /timers so timers
+        # started or ended on a phone still show on the display.
         if (time.ticks_diff(time.ticks_ms(), last_timer_poll) >= TIMER_POLL_MS
                 and time.ticks_diff(time.ticks_ms(), last_action_ts) >= 5000):
             last_timer_poll = time.ticks_ms()
-            refresh_timer_state()
+            if not pico_connection.wlan.isconnected():
+                log("WiFi dropped - reconnecting...")
+                display.text("WiFi", "reconnecting...")
+                if not ensure_wifi():
+                    _wifi_rounds_failed += 1  # next round gets a longer warm-up
+            else:
+                refresh_timer_state()
 
         # Heartbeat: after HEARTBEAT_MS with no button activity, prove we're alive
         # and waiting. If the loop ever froze, this line would stop appearing.

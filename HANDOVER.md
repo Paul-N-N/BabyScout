@@ -29,7 +29,7 @@
 | Device | **Connected at COM6 @115200** (session 2026-10-31); mpremote installed on the PC (Python 3.12) and verified working. |
 | Code on device | **Fully in sync with `release/`** — all files deployed + byte-verified; dead files removed from the device (see §4.6). Device root is now just `lib/ main.py picoconnection/ pump_volume.json secrets.json`. |
 | BabyBuddy data | **No active timers** (verified via read-only API call this session). CHILD_ID 1. Pump volume currently 125 ml (set via the knob). |
-| App | Rebooted this session and running the new code; boot log clean (display @ `0x3c`, WiFi joined first try, "Connected to BabyBuddy - ready" @ 21 s, button baseline all 0). Watchdog line gone for good (§4.6); REMOTE_LOG gone (§4.7); WiFi startup hardened (§4.8). |
+| App | Rebooted this session and running the new code; boot log clean (display @ `0x3c`, WiFi joined first try, "Connected to BabyBuddy - ready" @ 21 s, button baseline all 0). Watchdog line gone for good (§4.6); REMOTE_LOG gone (§4.7); WiFi startup hardened (§4.8); reliability hardened (§4.10: idle WiFi self-recovery, 0.5 s link poll, uptime-wrap fix). |
 | User test §3.1 | **Done (2026-10-31, user-confirmed):** timer ticking works and button latency is "much better" — the §4.5 fixes are confirmed in the field. |
 | User test knob direction | **Done (2026-10-31, user-confirmed):** clockwise increases / counter-clockwise decreases pump volume (§4.9). |
 
@@ -253,6 +253,34 @@ Verified: `main.py` deployed + device reset (back in the main loop within
 ~8 s); **user-confirmed (2026-10-31): "works now as expected"** —
 clockwise increases, counter-clockwise decreases.
 
+### 4.10 Reliability: idle WiFi self-recovery, faster link polling, uptime-wrap fix (session 2026-10-31, part 6)
+Three small targeted hardenings from a full codebase review:
+- **Idle WiFi self-recovery (`main.py`)**: after boot, nothing else
+  watched the radio — a router reboot would leave the "ready" LED + a
+  stale screen, and the next button press would block ~15 s on the API
+  timeout before failing. The 20 s housekeeping tick (previously just the
+  GET /timers display poll) now first checks `wlan.isconnected()`: on a
+  drop it shows `WiFi / reconnecting...` and calls `ensure_wifi()` (same
+  per-stage display + escalating warm-up as at boot), keeping
+  `_wifi_rounds_failed` escalating across rounds until the link is back.
+  `ensure_wifi()` now resets that counter on success, so boot and idle
+  share one escalation state. The timer poll runs only while the link is
+  up.
+- **Faster link polling (`picoconnection`)**: `_wait_connected` polls
+  radio status every 0.5 s instead of 2 s — a join finishes sooner (the
+  common first-try case) and a failed join is detected sooner.
+- **Uptime wrap fix (`main.py`)**: the running-timer display gate
+  compared raw `ticks_ms()` against `note_hold_until`; `ticks_ms()`
+  wraps to negative every ~24.8 days, after which an expired status
+  message could hold the screen forever. Now
+  `time.ticks_diff(...) >= 0`, like every other time comparison in the
+  codebase.
+Verified: deployed + reset; device probe after boot: WiFi up
+(192.168.1.175), main loop reached at ~22.7 s uptime. The WiFi-DROP
+branch is for the user to confirm: reboot the router mid-session — the
+screen should show `WiFi / reconnecting...` and recover within a 20 s
+housekeeping tick (no Pico power cycle).
+
 ## 5. Current OLED message table (all lines ≤16 chars)
 
 | Situation | Line 1 | Line 2 |
@@ -455,6 +483,10 @@ timeout 15 python -m mpremote connect COM6 ls :
   wired swapped at build time; the app compensates, no rewiring).
   `wiring.md` documents the direction; repo now tracks live code + docs
   only (fresh single-commit history, secrets/artifacts gitignored).
+- Session 2026-10-31 (part 6): reliability hardening (§4.10) — idle WiFi
+  self-recovery in the 20 s housekeeping tick, `_wait_connected` poll 2 s
+  -> 0.5 s, ticks-wrap fix in the timer-display gate. Deployed + reset;
+  device probe: WiFi up (192.168.1.175), main loop at ~22.7 s uptime.
 
 ## 10. Suggested next steps (ordered)
 
@@ -466,6 +498,9 @@ timeout 15 python -m mpremote connect COM6 ls :
    few times and confirm WiFi now joins without another power cycle — the
    screen should walk `scanning...` → `trying RileysBud` → the IP, and the
    serial log shows the escalating warm-up rounds if any attempt fails.
+   Also verifies §4.10: reboot the router mid-session — the screen should
+   show `WiFi / reconnecting...` and recover within a 20 s tick (no Pico
+   power cycle needed).
 3. Optional polish (only if asked): unify `fmt_duration` style;
    `refresh_timer_state()` tracks only `timers[0]` when multiple different
    timers run (documented behaviour, probably fine).
