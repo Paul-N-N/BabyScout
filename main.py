@@ -1,0 +1,598 @@
+from lib.pin import create_button, button_is_pressed, led_on, led_acknowledge, led_signal_success, led_signal_failure, led_flash_not_ready, led_flash_forever, create_encoder, led_nudge
+from lib.encoder import Encoder
+import time
+import ujson
+import uos as os
+from lib.utils import retrieve_auth_variables, join_path, auth_variables_valid, partial, log, fmt_duration
+from picoconnection import PicoConnection
+from lib.scout import connect_to_baby_buddy
+
+# Retrieve WLAN Variables from secrets.json
+WLAN_VARIABLES = retrieve_auth_variables(join_path(os.getcwd(), "secrets.json"))
+
+# Object for managing WiFi connectivity
+pico_connection = PicoConnection()
+
+
+def hard_fault(reason):
+    """
+    Unrecoverable startup problem (there is nothing to retry against). Signal
+    with a continuously flashing LED and stop.
+    """
+    log(f"HARD FAULT: {reason}")
+    led_flash_forever()
+
+
+# A valid configuration is a hard requirement we cannot fix by retrying.
+if not auth_variables_valid(WLAN_VARIABLES):
+    hard_fault("secrets.json missing or invalid (need SSIDS_PASSWORD, BASE_URL and AUTHORIZATION)")
+
+
+# --- Optional SSD1306 OLED status display -----------------------------------
+# Graceful by design: a missing or broken display is a no-op (see
+# lib/display.py), so this can never prevent the app from working.
+from lib.display import display, DISPLAY_WIDTH
+
+# Boot splash (1 s): also doubles as a display self-test - it exercises the
+# full-panel fill, fill_rect and text paths on the real panel before anything
+# else runs. Any failure here is swallowed; the display just stops being used.
+try:
+    if display.ok and display.buf is not None:
+        _b = display.buf
+        _b.fill(1)
+        _y_box = 20 if display.height >= 64 else 4
+        _b.fill_rect(8, _y_box, 112, 24, 0)
+        _b.text("BabyScout v2", 14, _y_box + 8, 1)
+        _b.show()
+        time.sleep(1)
+except Exception:
+    display.ok = False
+    display.buf = None
+display.text("BabyScout", "starting up...")
+
+
+# Remember whether we've already announced the WiFi state, so a fresh join
+# (logged by picoconnection as "WLAN Connected" + IP) and an already-joined
+# radio both show a clear confirmation without spamming every retry.
+_wifi_ok_reported = False
+
+# How many consecutive rounds have failed to join WiFi. Each failed round
+# lengthens the pre-join radio warm-up (1 s, 2 s, 3 s ... capped at 6 s): a
+# cold-boot radio sometimes simply needs more powered-on time before it will
+# associate. Resets to 0 the moment WiFi comes up.
+_wifi_rounds_failed = 0
+
+
+def ensure_wifi():
+    """
+    Make sure we're joined to WiFi. Re-scans and tries EVERY configured SSID that
+    is currently visible (in config order) until one connects, so a dead or
+    blocked network (e.g. a 5 GHz-only / NONET SSID) falls back to the next one.
+    Reports each stage on the display (scan -> no-AP wait -> per-SSID attempt
+    -> IP). Returns True when joined, else None.
+    """
+    global _wifi_ok_reported
+    if pico_connection.wlan.isconnected():
+        if not _wifi_ok_reported:
+            log("WiFi OK " + str(pico_connection.wlan.ifconfig()))
+            _wifi_ok_reported = True
+        display.text("WiFi", pico_connection.wlan.ifconfig()[0])
+        return True
+    display.text("WiFi", "scanning...")
+    pico_connection.nearby_access_points = pico_connection.scan_access_points(verbose=False)
+    # If we can't see ANY access points the radio is usually just still
+    # warming up after a cold boot. Wait a beat and re-scan. NOTE: we
+    # deliberately do NOT toggle wlan.active(False) here - deactivating the
+    # radio is a known way to wedge the CYW43 so badly only a power cycle
+    # recovers it.
+    if not pico_connection.nearby_access_points:
+        display.text("WiFi", "no APs - waiting")
+        time.sleep(2)
+        pico_connection.nearby_access_points = pico_connection.scan_access_points(verbose=False)
+    # Escalating warm-up: each failed round adds a second of settle time
+    # before the join attempt (capped), so a cold radio gets progressively
+    # more time instead of the same 1 s every round.
+    warmup = min(1 + _wifi_rounds_failed, 6)
+    for ssid, password in WLAN_VARIABLES["SSIDS_PASSWORD"].items():
+        if ssid not in pico_connection.nearby_access_points:
+            continue
+        display.text("WiFi", "trying " + ssid[:9])
+        if pico_connection.connect_to_access_point(ssid, password, timeout=10, warmup=warmup):
+            # connect_to_access_point already printed "WLAN Connected" + the IP.
+            _wifi_ok_reported = True
+            display.text("WiFi", pico_connection.wlan.ifconfig()[0])
+            return True
+    display.text("WiFi", "retry shortly")
+    return None
+
+
+def wait_for_babybuddy():
+    """
+    Keep trying to reach BabyBuddy until it answers, blinking the LED (main
+    thread) every round so "not ready yet" is unmistakable. The moment it comes
+    back the LED goes solid and the buttons go live - no power cycle needed.
+    Returns a ready Scout instance.
+
+    Note: the LED can only blink when the main thread runs; while we are blocked
+    waiting on a WiFi join or an HTTP response the Pico can't touch it (single
+    threaded). So each round does ONE quick attempt and a visible blink, keeping
+    the dark gaps short instead of one long pause.
+    """
+    global _wifi_rounds_failed
+    while True:
+        # Visible main-thread blink, left OFF (never rests solid-on = "ready").
+        led_flash_not_ready(count=4)
+        if not ensure_wifi():
+            log("Waiting for WiFi...")
+            _wifi_rounds_failed += 1
+            display.text("Waiting...", "no WiFi yet")
+            time.sleep(0.5)
+            continue
+        _wifi_rounds_failed = 0
+        display.text("Waiting...", "BabyBuddy...")
+        try:
+            # One attempt per round (the loop below is the retry) keeps this
+            # iteration short, so the blink above repeats frequently.
+            baby_buddy = connect_to_baby_buddy(base_url=WLAN_VARIABLES["BASE_URL"], retries=1, delay=0)
+            baby_buddy.next_child()
+        except Exception as e:
+            # Broad on purpose: a network failure (OSError) OR an HTTP 5xx/4xx
+            # (ValueError from the API) should both just retry + blink, never
+            # crash the boot. KeyboardInterrupt is NOT an Exception, so Ctrl+C
+            # still works.
+            log("Waiting for BabyBuddy... (" + str(e) + ")")
+            display.text("Waiting...", str(e)[:16])
+            time.sleep(0.5)
+        else:
+            log("Connected to BabyBuddy - ready")
+            display.text("BabyScout ready", "press a button")
+            return baby_buddy
+
+
+BABY_SCOUT = wait_for_babybuddy()
+
+# --- Connected and healthy: solid LED, start the buttons --------------------
+led_on()
+
+# --- Rotary encoder (EC11): the breast pump ---------------------------------
+# Turning the knob sets the pump volume (ml) - auto-saved once you stop
+# turning; the center push button triggers the Breast Pump action itself
+# (start/stop + record at that volume).
+# Wired: A->GP17, B->GP18, C (switch)->GP19, GND->GND
+# (see create_encoder in lib/pin.py).
+ENCODER_A_PIN = 17
+ENCODER_B_PIN = 18
+ENCODER_SW_PIN = 19
+enc_a, enc_b, enc_sw = create_encoder(ENCODER_A_PIN, ENCODER_B_PIN, ENCODER_SW_PIN)
+
+PUMP_MIN_ML = 10
+PUMP_MAX_ML = 500
+PUMP_STEP_ML = 5
+PUMP_VOL_FILE = "pump_volume.json"
+
+# Polling quadrature decoder (lib/encoder.py: 2-sample bounce stability,
+# one detent per full A/B cycle). poll() returns signed detents per call.
+enc = Encoder(enc_a, enc_b)
+
+
+def clamp_pump_volume(v):
+    return max(PUMP_MIN_ML, min(PUMP_MAX_ML, int(v)))
+
+
+def load_pump_volume(default=100):
+    try:
+        with open(PUMP_VOL_FILE) as f:
+            return clamp_pump_volume(ujson.load(f).get("pump_volume", default))
+    except Exception:
+        return clamp_pump_volume(default)
+
+
+def save_pump_volume(v):
+    try:
+        with open(PUMP_VOL_FILE, "w") as f:
+            f.write(ujson.dumps({"pump_volume": clamp_pump_volume(v)}))
+        return True
+    except Exception:
+        return False
+
+
+def pump_volume_step(delta):
+    global pump_volume
+    pump_volume = clamp_pump_volume(pump_volume + delta * PUMP_STEP_ML)
+
+
+
+
+pump_volume = load_pump_volume()
+log("Pump volume: " + str(pump_volume) + " ml (knob = adjust, auto-saves; center press = breast pump)")
+
+
+def breast_pump_action():
+    # Read the encoder-selected volume at press time (start/stop toggle).
+    return BABY_SCOUT.breast_pump(
+        BABY_SCOUT.children[BABY_SCOUT.child_index], amount=pump_volume
+    )
+
+
+# Create button matrix, matching gpio pin to the specific action you want to capture.
+# Buttons are wired to GROUND (see BUTTON_TO_GROUND in lib/pin.py); the 9 keyboard
+# switches sit on the tidy left-edge block GP2-GP10, and GP17-19 hold the EC11
+# encoder above (whose center press fires the breast pump, so no pump key).
+button_gpio_pins = [2, 3, 4, 5, 6, 7, 8, 9, 10]
+button_actions = [
+    partial(BABY_SCOUT.sleep, BABY_SCOUT.children[BABY_SCOUT.child_index]),
+    partial(BABY_SCOUT.wet_diaper, BABY_SCOUT.children[BABY_SCOUT.child_index]),
+    partial(BABY_SCOUT.solid_diaper, BABY_SCOUT.children[BABY_SCOUT.child_index]),
+    partial(BABY_SCOUT.wet_solid_diaper, BABY_SCOUT.children[BABY_SCOUT.child_index]),
+    partial(BABY_SCOUT.bottle_feed, BABY_SCOUT.children[BABY_SCOUT.child_index]),
+    partial(BABY_SCOUT.left_breast, BABY_SCOUT.children[BABY_SCOUT.child_index]),
+    partial(BABY_SCOUT.breast_feed, BABY_SCOUT.children[BABY_SCOUT.child_index]),
+    partial(BABY_SCOUT.right_breast, BABY_SCOUT.children[BABY_SCOUT.child_index]),
+    partial(BABY_SCOUT.tummy_time, BABY_SCOUT.children[BABY_SCOUT.child_index]),
+]
+# The breast pump is NOT a key any more: the EC11 center button fires it.
+
+# Human names in the SAME order as button_actions (used for the OLED feedback).
+button_labels = [
+    "Sleep", "Wet Diaper", "Solid Diaper", "Wet + Solid", "Bottle Feed",
+    "Left Breast", "Breast Feed", "Right Breast", "Tummy Time"
+]
+
+# Initialize buttons
+buttons = []
+for button in button_gpio_pins:
+    buttons.append(create_button(button))
+
+
+# --- Button handling: honest feedback + can't crash -------------------------
+# A deliberate press is held at least this long (debounce + reject an
+# accidental quick tap or a toddler brushing the buttons).
+MIN_HOLD_MS = 150
+# Heartbeat (ms): with this much time passing and no button activity, the loop
+# logs that it is alive and waiting. If the loop ever froze, this would stop -
+# which is exactly how you'd spot a real hang from the serial console.
+HEARTBEAT_MS = 30000
+
+
+# --- Timer awareness (display) ------------------------------------------------
+# Actions are either IMMEDIATE (diapers - recorded at once) or TIMED (sleep,
+# tummy time, feedings, pumping - start/stop). For timed ones we track what is
+# running so the OLED can show it live:
+#   * started on THIS Pico  -> we know the start tick -> true elapsed readout
+#   * started on a phone    -> we know it is running, but the Pico has no
+#                              clock, so no elapsed time (we say so honestly)
+# resolve_timers() returns {"label", "started", "timer"} for timed actions
+# (None for immediate ones), and we poll BabyBuddy's active timers every
+# TIMER_POLL_MS to catch timers started or ended elsewhere.
+TIMER_POLL_MS = 20000
+TIMER_NAMES = {
+    "sleep": "Sleep",
+    "tummy-times": "Tummy Time",
+    "pumping": "Breast Pump",
+    # "feedings" covers ALL feedings (bottle / left / right / both): while a
+    # feeding timer is running the API cannot say which method was used (that
+    # is only saved when it is stopped + recorded), so a polled feeding is
+    # shown generically as "Feeding". A feeding started on THIS Pico keeps its
+    # specific button label (matched by timer name, not label, below).
+    "feedings": "Feeding",
+}
+active_timer = None  # None, or {"label": str, "start_ms": int|None}
+note_hold_until = 0  # status messages hold the screen until this tick
+
+
+def note(title, detail=None):
+    """
+    Show a status message and hold it for a few seconds, even while a running
+    timer would otherwise repaint the screen every second.
+    """
+    global note_hold_until
+    display.text(title, detail)
+    note_hold_until = time.ticks_ms() + 4000
+
+
+def note_timer_result(result):
+    """
+    Update the running-timer tracker from a resolve_timers() result:
+      started=True  -> remember label + start tick so the 1 Hz loop can show
+                       the live elapsed time, and say the timer STARTED
+                       (nothing is recorded yet - it is recorded when the
+                       button is pressed again).
+      started=False -> the timer was just stopped + recorded: show the elapsed
+                       time if THIS Pico started it, otherwise just "ended".
+    Immediate actions return None -> nothing to track.
+    """
+    global active_timer
+    if not isinstance(result, dict) or "started" not in result:
+        return
+    label = result.get("label") or "Timer"
+    if result.get("started"):
+        active_timer = {
+            "label": label,
+            "start_ms": time.ticks_ms(),
+            "timer": result.get("timer"),
+        }
+        note(label, "started")
+    else:
+        ended = active_timer
+        active_timer = None
+        if ended and ended["label"] == label and ended["start_ms"] is not None:
+            elapsed = time.ticks_diff(time.ticks_ms(), ended["start_ms"])
+            detail = "ended " + fmt_duration(elapsed)
+            # 16-char line limit: a very long timer (>=10 h) would not fit as
+            # "ended 10h 59m 59s" - the bare duration fits and says the same.
+            if len(detail) > DISPLAY_WIDTH // 8:
+                detail = fmt_duration(elapsed)
+            note(label, detail)
+        else:
+            note(label, "ended")
+
+
+def refresh_timer_state():
+    """
+    Poll BabyBuddy's active timers so timers started/ended on a phone still
+    show on the display. Never raises - offline or transient failures just
+    keep the current state (the next poll retries).
+    """
+    global active_timer
+    try:
+        timers = BABY_SCOUT.list_timers(BABY_SCOUT.children[BABY_SCOUT.child_index])
+        if not isinstance(timers, list):
+            return
+        if not timers:
+            if active_timer is not None:
+                ended = active_timer
+                active_timer = None
+                if ended["start_ms"] is not None:
+                    note(ended["label"], "ended " + fmt_duration(
+                        time.ticks_diff(time.ticks_ms(), ended["start_ms"])))
+                else:
+                    note(ended["label"], "ended")
+            return
+        t = timers[0]
+        if not isinstance(t, dict):
+            return
+        name = t.get("name")
+        # Map the API's timer name ("sleep", "tummy-times", ...) to a display
+        # label. NOTE: never call str.title()/capitalize() here - this
+        # MicroPython build lacks them (the old eager .title() default
+        # crashed the app on the first live timer).
+        label = TIMER_NAMES.get(name) if isinstance(name, str) else None
+        if not label:
+            label = name if (isinstance(name, str) and name) else "Timer"
+        # Only replace what we show when the ACTIVITY changed. Match on the
+        # API timer name (not the label) so a feeding started on THIS Pico
+        # keeps its specific label ("Bottle Feed", ...) and its start tick,
+        # instead of being reset to "Feeding / from the app" - which would
+        # lose the live elapsed readout.
+        if active_timer is None or active_timer.get("timer") != name:
+            active_timer = {"label": label, "start_ms": None, "timer": name}
+            note(label, "from the app")
+    except Exception:
+        # Display sync must NEVER take the app down: on any glitch, keep the
+        # current state and let the next poll (20 s) retry.
+        return
+
+
+def drop_timer_tracking():
+    """
+    BabyBuddy REJECTED a timed action (e.g. 'Duration too long'): scout has
+    already auto-cleared the stale timer, so stop tracking it on the display
+    too (it is no longer running anywhere).
+    """
+    global active_timer
+    active_timer = None
+
+
+def _handle_action(action, label):
+    """
+    Perform one action with honest, distinct feedback and no crashes:
+      success -> screen shows the RESULT, then LED ends LIT  = "it recorded"
+      failure -> one WiFi-reconnect + retry; if that also fails,
+                 LED ends DARK = "NOT recorded, do it manually"
+
+    Screen order matters for responsiveness: the caller has ALREADY shown an
+    optimistic "<label> / recording..." the instant the press fired, so this
+    function must update the screen BEFORE doing the slow LED sequence.
+    Timed actions show "<label> / started" or "<label> / ended <duration>"
+    (a START is NOT "Recorded" - nothing is recorded until the button is
+    pressed again); immediate actions show "Recorded / <label>".
+
+    Called for every baby button AND for the EC11 center press (breast pump),
+    so both get exactly the same feedback.
+
+    A 4xx (client) error - e.g. a feeding left running so long BabyBuddy rejects
+    it as 'Duration too long' - means OUR request is wrong, so we fail fast +
+    clearly WITHOUT a doomed retry (retrying a 4xx won't fix it, and it wastes
+    the time the next press needs). Only transient errors (5xx / network) retry.
+    Every path ends in a known LED state and nothing here can raise out of the
+    button loop and freeze the device.
+    """
+    try:
+        result = action()
+        # Screen first (instant), LED sequence second (0.8 s of blinks): the
+        # caregiver checks the screen, and it must change the moment the API
+        # answers - not after the LED animation.
+        if isinstance(result, dict) and "started" in result:
+            note_timer_result(result)
+        else:
+            note("Recorded", label)
+        led_signal_success()
+    except Exception as e:
+        code = getattr(e, "code", None)
+        if code is not None and 400 <= code < 500:
+            log("Rejected by BabyBuddy (HTTP " + str(code) + "): " + str(e))
+            log("NOT recorded - fix it in BabyBuddy, then press again.")
+            drop_timer_tracking()
+            note("FAILED", label)
+            led_signal_failure()
+            return
+        log("Action failed (" + str(e) + ") - checking connection...")
+        log("WiFi connected: " + str(pico_connection.wlan.isconnected()))
+        note("Retrying...", label)
+        ok = False
+        retry_result = None
+        try:
+            if ensure_wifi():
+                retry_result = action()
+                ok = True
+        except Exception as e2:
+            log("Retry also failed (" + str(e2) + ")")
+        if ok:
+            if isinstance(retry_result, dict) and "started" in retry_result:
+                note_timer_result(retry_result)
+            else:
+                note("Recorded", label)
+            led_signal_success()
+        else:
+            log("NOT recorded - please log this in BabyBuddy manually.")
+            note("FAILED", label)
+            led_signal_failure()
+
+
+# Loop: watch the buttons; a confirmed press is acted on exactly once per press.
+# Edge-detection (tracking each button's previous level) replaces the old
+# blocking "wait for release" loop, so a held or stuck-high button can never
+# wedge the single-threaded loop - the Pico stays responsive and simply won't
+# re-fire until the button is released. This is what fixes "it hangs after
+# pressing". A quick tap is still rejected via MIN_HOLD_MS.
+def button_pressed():
+    # Baseline each button on its ACTUAL level at startup, not an assumed low.
+    # A button that is already held / reading high the instant we start - e.g. a
+    # finger still on it from just before a Ctrl+C + re-run, or a loose contact -
+    # must NOT count as a press; only a fresh release-then-press after startup
+    # should fire an action. This is what stops "the last action repeats on
+    # re-run with no button press".
+    last = [button_is_pressed(b.value()) for b in buttons]   # last "pressed?" state
+    log("Button baseline (1=pressed): " + str([1 if p else 0 for p in last]))
+    down_since = [None] * len(buttons)    # ticks_ms when the current press began
+    acted = [False] * len(buttons)        # already fired on the current press?
+
+    # Heartbeat timestamp. Any action resets it, so the log below only appears
+    # after HEARTBEAT_MS with no button activity - a clean "still alive" marker.
+    last_beat = time.ticks_ms()
+
+    # --- Rotary encoder (pump volume) state --------------------------------
+    # Decode itself lives in lib/encoder.py (shared with the bench test).
+    # vol_log_pending / last_step_ts implement the "log once when the knob
+    # stops moving" behaviour.
+    vol_log_pending = False
+    last_step_ts = time.ticks_ms()
+    sw_last = button_is_pressed(enc_sw.value())
+    sw_down_since = None
+    sw_acted = False
+    last_tick_second = -1    # 1 Hz repaint guard for the running-timer readout
+    last_timer_poll = time.ticks_ms()
+    last_action_ts = 0       # skip the timer poll right after a press
+
+    while True:
+        now = time.ticks_ms()
+        for index in range(len(buttons)):
+            down = button_is_pressed(buttons[index].value())
+            if down != last[index]:
+                # An edge happened on this button (pressed or released).
+                if down:
+                    # A fresh press begins (debounced below).
+                    down_since[index] = now
+                    acted[index] = False
+                else:
+                    # Released - ready for the next press.
+                    down_since[index] = None
+                    acted[index] = False
+                last[index] = down
+
+            # Fire on a deliberate press, exactly once per press. Only while the
+            # button is still held and MIN_HOLD_MS has elapsed - so a quick tap
+            # never registers, and a held/stuck button neither hangs the loop
+            # nor double-fires.
+            if (down and down_since[index] is not None and not acted[index]
+                    and time.ticks_diff(now, down_since[index]) >= MIN_HOLD_MS):
+                acted[index] = True
+                # Instant optimistic feedback: the press IS registered now. The
+                # real result (Recorded / started / ended / FAILED / Retrying)
+                # replaces this as soon as the API answers - before this line
+                # the screen only changed ~1-3 s later (after the network call
+                # + LED sequence), which made presses feel unresponsive.
+                note(button_labels[index], "recording...")
+                led_acknowledge()  # "I saw your press" (result comes after the call)
+                _handle_action(button_actions[index], button_labels[index])
+                last_action_ts = time.ticks_ms()
+                last_beat = time.ticks_ms()  # activity - reset the idle heartbeat
+
+        # --- Rotary encoder: completed detents since the last poll ----------
+        enc_steps = enc.poll()
+        if enc_steps != 0:
+            for _ in range(abs(enc_steps)):
+                pump_volume_step(1 if enc_steps > 0 else -1)
+                last_step_ts = time.ticks_ms()
+                vol_log_pending = True
+                led_nudge()  # quick blip: "knob registered"
+            note("Pump Volume", str(pump_volume) + " ml")
+
+        # Once the knob stops moving, save the selected volume (one flash write
+        # per adjustment, not per detent) and log it a single time.
+        if vol_log_pending and time.ticks_diff(time.ticks_ms(), last_step_ts) >= 800:
+            vol_log_pending = False
+            if save_pump_volume(pump_volume):
+                log("Pump volume: " + str(pump_volume) + " ml (saved)")
+                note("Volume saved", str(pump_volume) + " ml")
+            else:
+                log("Pump volume: " + str(pump_volume) + " ml (could not save to flash)")
+
+        # Center push button: fire the Breast Pump action (same edge-detect +
+        # min-hold logic as the baby buttons).
+        sw_down = button_is_pressed(enc_sw.value())
+        if sw_down != sw_last:
+            if sw_down:
+                sw_down_since = time.ticks_ms()
+                sw_acted = False
+            else:
+                sw_down_since = None
+                sw_acted = False
+            sw_last = sw_down
+        if (sw_down and sw_down_since is not None and not sw_acted
+                and time.ticks_diff(time.ticks_ms(), sw_down_since) >= MIN_HOLD_MS):
+            sw_acted = True
+            note("Breast Pump", "recording...")  # instant feedback, as with the buttons
+            led_acknowledge()  # "I saw your press" (result comes after the call)
+            _handle_action(breast_pump_action, "Breast Pump")
+            last_action_ts = time.ticks_ms()
+            last_beat = time.ticks_ms()
+
+        # --- Display: live readout for a running timer (1 Hz) ----------------
+        # While a timer is running, keep the screen on its elapsed time (or,
+        # if it was started on a phone - the Pico has no clock - just the fact
+        # that it is running). Status messages (note()) hold the screen first.
+        if (active_timer is not None
+                and time.ticks_ms() >= note_hold_until):
+            if active_timer["start_ms"] is not None:
+                tick = time.ticks_diff(time.ticks_ms(), active_timer["start_ms"])
+                if (tick // 1000) != last_tick_second:
+                    last_tick_second = tick // 1000
+                    display.text(active_timer["label"], fmt_duration(tick))
+            elif last_tick_second != -2:
+                last_tick_second = -2
+                display.text(active_timer["label"], "from the app")
+
+        # --- Display: catch timers started/ended elsewhere -------------------
+        # One small GET /timers every 20 s (not during the 5 s after a press,
+        # so it can't clobber an in-flight action or its result message).
+        if (time.ticks_diff(time.ticks_ms(), last_timer_poll) >= TIMER_POLL_MS
+                and time.ticks_diff(time.ticks_ms(), last_action_ts) >= 5000):
+            last_timer_poll = time.ticks_ms()
+            refresh_timer_state()
+
+        # Heartbeat: after HEARTBEAT_MS with no button activity, prove we're alive
+        # and waiting. If the loop ever froze, this line would stop appearing.
+        if time.ticks_diff(time.ticks_ms(), last_beat) >= HEARTBEAT_MS:
+            log("Alive: idle, waiting for buttons")
+            last_beat = time.ticks_ms()
+
+        # Pace the idle poll (no button pressed) so we don't spin at 100% CPU /
+        # drain battery; ~100 Hz is far more than enough for button debounce.
+        time.sleep(0.01)
+
+
+# Begin button checking loop
+button_pressed()
+
+

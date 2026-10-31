@@ -1,0 +1,15 @@
+# Secrets (real WiFi password + BabyBuddy auth token) - NEVER commit these.
+# Copy secrets.example.json to secrets.json and fill in the real values
+# (the device reads /secrets.json; deploy with `mpremote fs cp`).
+secrets.json
+
+# PC-local artifacts, kept on disk but intentionally NOT in the git repo
+# (repo holds live code + docs only):
+#   babyscout.log    - frozen syslog artifact from the removed REMOTE_LOG era
+#   cleanup_backup/  - removed files preserved for possible restoration
+babyscout.log
+cleanup_backup/
+
+# Python / MicroPython build artifacts
+__pycache__/
+*.pyc
