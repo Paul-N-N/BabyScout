@@ -31,6 +31,7 @@
 | BabyBuddy data | **No active timers** (verified via read-only API call this session). CHILD_ID 1. Pump volume currently 125 ml (set via the knob). |
 | App | Rebooted this session and running the new code; boot log clean (display @ `0x3c`, WiFi joined first try, "Connected to BabyBuddy - ready" @ 21 s, button baseline all 0). Watchdog line gone for good (§4.6); REMOTE_LOG gone (§4.7); WiFi startup hardened (§4.8). |
 | User test §3.1 | **Done (2026-10-31, user-confirmed):** timer ticking works and button latency is "much better" — the §4.5 fixes are confirmed in the field. |
+| User test knob direction | **Done (2026-10-31, user-confirmed):** clockwise increases / counter-clockwise decreases pump volume (§4.9). |
 
 ## 3. Open items (in priority order)
 
@@ -236,6 +237,22 @@ the 2 s settle, `Attempting to connect to RileysBuddies` → `status: 1` →
 is for the user to confirm — the escalating warm-up is what should recover
 radios that previously needed a power cycle.
 
+### 4.9 Knob direction reversed (session 2026-10-31, part 5)
+User report: turning the EC11 **clockwise lowered** the pump volume.
+Most likely the encoder's A/B channels were wired swapped at build time
+(the classic quadrature mirror) — but the fix is at the **app level**, so
+no rewiring is needed and the raw decoder stays canonical:
+- `main.py` (encoder block in the main loop): the sign is inverted when
+  the step is applied — `pump_volume_step(-1 if enc_steps > 0 else 1)`.
+  `lib/encoder.py` is deliberately untouched (it is shared with the bench
+  test, and its "positive = A leads B" convention is now compensated for
+  here, at the product level).
+- `wiring.md`: the EC11 section now documents the behaviour —
+  **clockwise = increase, counter-clockwise = decrease**.
+Verified: `main.py` deployed + device reset (back in the main loop within
+~8 s); **user-confirmed (2026-10-31): "works now as expected"** —
+clockwise increases, counter-clockwise decreases.
+
 ## 5. Current OLED message table (all lines ≤16 chars)
 
 | Situation | Line 1 | Line 2 |
@@ -431,6 +448,13 @@ timeout 15 python -m mpremote connect COM6 ls :
   OLED progress. Boot log after (soft reset): `WLAN Connected` **first
   try** · `Connected to BabyBuddy - ready` @ 21.2 s · pump volume 125 ml ·
   baseline all 0.
+- Session 2026-10-31 (part 5): knob direction reversed (§4.9) — `main.py`
+  deployed + device reset (main loop within ~8 s); **user-confirmed
+  (2026-10-31): "works now as expected"** — clockwise increases,
+  counter-clockwise decreases (user suspects the EC11 A/B channels were
+  wired swapped at build time; the app compensates, no rewiring).
+  `wiring.md` documents the direction; repo now tracks live code + docs
+  only (fresh single-commit history, secrets/artifacts gitignored).
 
 ## 10. Suggested next steps (ordered)
 
