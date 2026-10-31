@@ -521,8 +521,10 @@ def button_pressed():
         # --- Rotary encoder: completed detents since the last poll ----------
         enc_steps = enc.poll()
         if enc_steps != 0:
+            # Reversal: on this wiring a positive decode is a counter-clockwise
+            # turn, so invert the sign to make CLOCKWISE = increase volume.
             for _ in range(abs(enc_steps)):
-                pump_volume_step(1 if enc_steps > 0 else -1)
+                pump_volume_step(-1 if enc_steps > 0 else 1)
                 last_step_ts = time.ticks_ms()
                 vol_log_pending = True
                 led_nudge()  # quick blip: "knob registered"

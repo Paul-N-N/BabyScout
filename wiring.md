@@ -193,6 +193,7 @@ Open-drain channels + internal pull-ups: **no external resistors needed**.
 | +V (if fitted) | supply | 3V3 | 13 (optional) |
 
 - Turn = ±5 ml per detent, clamped 10–500 ml
+  (**clockwise = increase**, counter-clockwise = decrease)
 - Center press = save to `pump_volume.json` (survives reboot)
 - With the encoder unplugged the pin pull-ups hold both channels HIGH and
   the app is completely safe (no phantom steps) — verified on hardware
