@@ -18,15 +18,6 @@ class PicoConnection:
         time.sleep(2)
         return wlan
 
-    @staticmethod
-    def access_point_wifi_setup(essid, password):
-        ap = network.WLAN(network.AP_IF)
-        ap.config(essid=essid, password=password)
-        ap.active(True)
-        print(ap.status())
-        print(ap)
-        return ap
-
     def connect_to_access_point(self, ssid, password, timeout=30, warmup=1):
         # Attempt to connect to WIFI
         if ssid not in self.nearby_access_points:
@@ -85,12 +76,3 @@ class PicoConnection:
         if verbose:
             print(nearby_access_point_list)
         return nearby_access_point_list
-
-    def access_point_nearby(self, configured_ssids):
-        matching_ssids = []
-        for ssid in configured_ssids:
-            if ssid in self.nearby_access_points:
-                matching_ssids.append(ssid)
-        if matching_ssids:
-            return matching_ssids[0]
-        return None

@@ -33,6 +33,7 @@ class Display:
     def __init__(self):
         self.buf = None
         self.ok = False
+        self.last = None  # last (title, detail) drawn - skips identical redraws
         try:
             from lib.ssd1306 import SSD1306_I2C
             i2c = None
@@ -73,13 +74,17 @@ class Display:
         if not self.ok or self.buf is None:
             return
         try:
-            self.buf.fill(0)
             # This build's framebuf font is 8 px wide at scale 1, so a 128 px
             # line holds exactly 16 characters. Cap every line to the width so
             # a long string can never run off the panel.
             cap = DISPLAY_WIDTH // 8
             t = (title or "")[:cap]
             d = (detail or "")[:cap]
+            if (t, d) == self.last:
+                # Nothing changed: skip the ~1 KB I2C transfer (the encoder
+                # path redraws on every poll, so this matters).
+                return
+            self.buf.fill(0)
             if self.height >= 64:
                 # 8-row panel (128x64): scale 1 (16 chars/line), centred.
                 # (Scale 2 would only fit 8 chars per line.)
@@ -91,11 +96,13 @@ class Display:
                 if d:
                     self.buf.text(d, 0, 8, 1)
             self.buf.show()
+            self.last = (t, d)
         except Exception:
             # Display stopped answering (I2C timeout, loose wire, ...): stop
             # trying so the app keeps running, same as if none was fitted.
             self.ok = False
             self.buf = None
+            self.last = None
 
 
 display = Display()

@@ -145,105 +145,18 @@ The module has internal pull-ups + regulator: no external parts needed.
    Onboard LED blinks while waiting, solid when ready.
 2. **Turn the knob** → `Pump Volume / N ml` live-updates; stop turning →
    `Volume saved / N ml`.
-3. **Center press (hold ~0.2 s)** → Breast Pump fires → `OK: Breast Pump`
-   (or `FAILED: Breast Pump` if BabyBuddy is unreachable).
-4. **Press any key** → `OK: <action>` (or `FAILED: <action>` + retry).
+3. **Center press (hold ~0.2 s)** → Breast Pump fires: the screen flashes
+   `Breast Pump / recording...`, then `Breast Pump / started` (or
+   `Breast Pump / ended <duration>` on the second press). A failure shows
+   `FAILED / Breast Pump`.
+4. **Press any key** → the screen shows `<label> / recording...`, then
+   `Recorded / <label>` (diapers) or `<label> / started` (timed actions).
+   A failure shows `FAILED / <label>`.
 5. **Reboot** → the pump volume is still there.
 
-Bench tests (from PC, Pico on COMx):
+Host-side tests and deployment (from the repo root):
 
 ```bash
-python -m mpremote connect COM6 reset
-python -m mpremote connect COM6 run bench_button_test.py      # needs the 9 switches wired
-python -m mpremote connect COM6 run bench_encoder_test.py     # no knob needed
-python -m mpremote connect COM6 run bench_display_test.py     # needs the OLED wired
-```
-
-## 1) BabyBuddy buttons (11)
-
-One wire from each button to its GPIO, the other wire to GND.
-Internal pull-ups are enabled in code (`BUTTON_TO_GROUND = True`), so
-**no external resistors are needed**. Press = pin pulled LOW.
-
-| Button (label on screen) | GPIO | Pico pin # |
-|---|---|---|
-| Sleep | GP2 | 3 |
-| Wet + Solid diaper | GP3 | 4 |
-| Solid diaper | GP4 | 5 |
-| Wet diaper | GP5 | 6 |
-| Bottle feed | GP6 | 7 |
-| Right breast | GP7 | 8 |
-| Breast feed | GP8 | 9 |
-| Left breast | GP9 | 10 |
-| Tummy time | GP10 | 24 |
-| Breast pump (uses knob volume) | GP11 | 23 |
-| Gas / burp | GP12 | 22 |
-| **Common (all buttons)** | **GND** | **11 or 38** |
-
-## 2) EC11 rotary encoder (pump volume 10–500 ml)
-
-Open-drain channels + internal pull-ups: **no external resistors needed**.
-
-| EC11 pin | Function | GPIO | Pico pin # |
-|---|---|---|---|
-| A | channel A | GP17 | 15 |
-| B | channel B | GP18 | 16 |
-| C | center push button (save volume) | GP19 | 17 |
-| GND | common | GND | 11 or 38 |
-| +V (if fitted) | supply | 3V3 | 13 (optional) |
-
-- Turn = ±5 ml per detent, clamped 10–500 ml
-  (**clockwise = increase**, counter-clockwise = decrease)
-- Center press = save to `pump_volume.json` (survives reboot)
-- With the encoder unplugged the pin pull-ups hold both channels HIGH and
-  the app is completely safe (no phantom steps) — verified on hardware
-
-## 3) SSD1306 OLED (I2C)
-
-| OLED pin | Function | GPIO | Pico pin # |
-|---|---|---|---|
-| GND | ground | GND | 11 or 38 |
-| VCC | 3.3 V power | 3V3 | 13 |
-| SCL | I2C clock | **GP15** | 25 |
-| SDA | I2C data | **GP14** | 26 |
-
-**Build quirk (important):** this MicroPython build only accepts fixed
-I2C1 pin *pairs* — `(2,3) (10,11) (14,15) (18,19) (22,23)`. The common
-"GP15/GP16" default is NOT a valid pair here, so the display MUST sit on
-GP14 (SDA) / GP15 (SCL). Address 0x3C is auto-detected (0x3D also tried).
-The module has internal pull-ups + regulator: no external parts needed.
-
-## 4) Power
-
-- Pico powered from USB-C (5 V wall charger or hub)
-- 3V3 pin (13/27/40) supplies the OLED (~20–30 mA) — well within budget
-- Buttons & encoder are pure signal (no supply needed)
-- Do NOT connect VCC to the 5V/VIN pins, and do not back-power the 3V3 pin
-
-## 5) Reserved / do-not-touch pins
-
-- **GP23–GP29** — CYW43 WiFi radio (internal). Never wire anything here.
-- **VSYS / ADC** — internal measurement pins, leave alone.
-- **GP0, GP1, GP13, GP16, GP20, GP21, GP22** — currently free (reserved for
-  future buttons; the code's button list only uses GP2–GP12).
-- The status LED is the **onboard** CYW43 LED (GP25) — no external LED.
-
-## 6) Quick sanity checks after wiring
-
-1. **Power on.** OLED shows a 1 s splash box, then
-   `BabyScout / starting up...` → `Waiting...` → `BabyScout ready / press a button`.
-   Onboard LED blinks while waiting, solid when ready.
-2. **Turn the knob** → `Pump Volume / N ml` live-updates (±5 ml per detent),
-   quick LED blip per step.
-3. **Center press** → `Volume saved / N ml`; log shows `(saved)`.
-4. **Press any button** → `OK: <action>` (or `FAILED: <action>` + retry).
-5. **Reboot** → the pump volume is still there.
-
-Bench tests (from PC, Pico on COMx):
-
-```bash
-python -m mpremote connect COM6 reset
-python -m mpremote connect COM6 run bench_button_test.py      # needs buttons wired
-python -m mpremote connect COM6 run bench_encoder_test.py     # no knob needed
-python -m mpremote connect COM6 run bench_display_test.py     # needs OLED wired
+make test                 # pytest: encoder, fmt_duration, scout toggle logic
+make deploy PORT=COM6     # copy every file, byte-verify, reset the Pico
 ```

@@ -2,22 +2,6 @@ from machine import Pin
 import time
 
 
-def onboard_led(value=None):
-    """
-    Toggle the onboard led, a call without a value causes it to switch to the opposite state.
-    Calls int (0 or 1) cause the led to be set to on or off
-
-    params:
-
-        value(int): 1 - on or 0 - off state of onboard led
-    """
-    led = Pin("LED", Pin.OUT)
-    if type(value) is int:
-        led.value(value)
-    else:
-        led.toggle()
-
-
 # --- Persistent status LED -------------------------------------------------
 # A single, shared LED pin for the whole program (one Pin object, not a new one
 # per call, so the "solid on" state stays stable). The LED is on GP25, which the
@@ -40,26 +24,6 @@ _status_led.off()
 def led_on():
     """Turn the status LED solid on (system healthy / connected)."""
     _status_led.on()
-
-
-def led_off():
-    """Turn the status LED off."""
-    _status_led.off()
-
-
-def led_toggle():
-    """Toggle the status LED."""
-    _status_led.toggle()
-
-
-def led_flash_brief(count=4, period=0.15):
-    """
-    Flash a few times to signal a runtime fault (e.g. a button action failed).
-    Runs in the calling context, so it is safe to use from the button loop.
-    """
-    for _ in range(count):
-        _status_led.toggle()
-        time.sleep(period)
 
 
 def led_acknowledge():
@@ -196,3 +160,35 @@ def led_nudge():
     _status_led.off()
     time.sleep(0.05)
     _status_led.on()
+
+
+class Debounced:
+    """
+    Debounce one digital input. A new level must be seen on `samples`
+    consecutive update() calls before it is accepted, so contact bounce and
+    electrical noise can't register as an edge.
+
+    read: callable returning the raw level (0/1).
+    samples: consecutive identical reads required to accept a change.
+        The loop polls at ~100 Hz, so the default 3 = ~20-30 ms of debounce.
+
+    The initial stable state is read in __init__, so startup baseline and the
+    debouncer always agree (a button held at boot is not a press).
+    """
+
+    def __init__(self, read, samples=3):
+        self.read = read
+        self.samples = samples
+        self.stable = self.read()
+        self.count = 0
+
+    def update(self):
+        raw = self.read()
+        if raw == self.stable:
+            self.count = 0
+            return self.stable
+        self.count += 1
+        if self.count >= self.samples:
+            self.stable = raw
+            self.count = 0
+        return self.stable

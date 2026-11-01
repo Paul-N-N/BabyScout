@@ -1,8 +1,14 @@
 # BabyScout Pico — AI Handover Document
 
 > Written for the next AI agent taking over. Everything below was verified
-> against the actual code and the live device/API in this session unless
+> against the actual code and the live device/API in the session noted unless
 > marked otherwise. Read sections 2, 3 and 6 first.
+>
+> **Historical note:** sections 4.1–4.10 describe the 2026-10-31 hardening
+> sessions and are kept as an engineering log. The current source of truth is
+> the repo root (`main.py`, `lib/`, `picoconnection/`); the old `release/`
+> directory no longer exists. Section 4.11 lists the code-review pass that
+> followed, and sections 5–10 have been refreshed for it.
 
 ## 1. What this device is
 
@@ -27,11 +33,12 @@
 | Item | State |
 |---|---|
 | Device | **Connected at COM6 @115200** (session 2026-10-31); mpremote installed on the PC (Python 3.12) and verified working. |
-| Code on device | **Fully in sync with `release/`** — all files deployed + byte-verified; dead files removed from the device (see §4.6). Device root is now just `lib/ main.py picoconnection/ pump_volume.json secrets.json`. |
-| BabyBuddy data | **No active timers** (verified via read-only API call this session). CHILD_ID 1. Pump volume currently 125 ml (set via the knob). |
-| App | Rebooted this session and running the new code; boot log clean (display @ `0x3c`, WiFi joined first try, "Connected to BabyBuddy - ready" @ 21 s, button baseline all 0). Watchdog line gone for good (§4.6); REMOTE_LOG gone (§4.7); WiFi startup hardened (§4.8); reliability hardened (§4.10: idle WiFi self-recovery, 0.5 s link poll, uptime-wrap fix). |
+| Code on device | **Version 2.1 deployed + byte-verified** (see §4.11 and §9). Device root: `lib/ main.py picoconnection/ pump_volume.json secrets.json`. |
+| BabyBuddy data | **No active timers** at the start of the review session. CHILD_ID 1. Pump volume is whatever the knob last saved (device-only `pump_volume.json`). |
+| App | Runs the §4.11 review build. Boot log clean, display found at `0x3c`, WiFi joins first try, main loop reached. |
 | User test §3.1 | **Done (2026-10-31, user-confirmed):** timer ticking works and button latency is "much better" — the §4.5 fixes are confirmed in the field. |
 | User test knob direction | **Done (2026-10-31, user-confirmed):** clockwise increases / counter-clockwise decreases pump volume (§4.9). |
+| User test §3.2 | **Basic live test passed** (all 9-button/encoder paths fired and logged). The exact release+re-press-during-API-call race was not reproduced; see §10. |
 
 ## 3. Open items (in priority order)
 
@@ -54,7 +61,7 @@ for the record:)
    `Recorded`); center press (Breast Pump, volume 0); a volume turn; let it
    sit 30 s for the idle heartbeat.
 
-### 3.2 UNSOLVED: one Sleep press did not stop a known-active timer
+### 3.2 MITIGATED (2026-10-31): one Sleep press did not stop a known-active timer
 Facts (all verified this session):
 - The user had **two** duplicate Sleep timers running (leftovers from phone
   testing). Press #1 worked: display flashed `Recorded`/`Sleep`, and one timer
@@ -67,21 +74,28 @@ Facts (all verified this session):
   immediately: logged "Recorded Sleep.", `AFTER_COUNT 0`.
 - Conclusion: the API stop path is fine. The failure was almost certainly
   **on the press-detection side** (the press never fired), not the action.
+- Most likely mechanism: the press was released and re-pressed **while the
+  first `_handle_action()` was blocking** on the network. The old loop only
+  sampled edges between actions, so that release/re-press could be missed.
+- Mitigations now deployed (§4.11): 3-sample debounce on every button and the
+  encoder switch, an edge log (`btn <label> down` / `up`), and
+  `resync_buttons()` immediately after every blocking action. This does not
+  add `Pin.irq` edge capture (deliberately deferred as a fallback if the
+  symptom recurs).
 Leads for the next agent (updated session 2026-10-31 — diagnosis is now much
 cheaper thanks to the §4.5 change):
 - A fired press *always* changes the screen instantly: `Sleep` /
-  `recording...` (main.py:569) plus the `led_acknowledge()` blink
-  (main.py:570). Ask the user "did the screen show recording...?" to split
-  "never fired" from "fired but failed" — a screen change is far easier to
-  see than a 150 ms LED blink.
-- Press path: `button_pressed()` main.py:520–535 (edge detect + 150 ms
-  min-hold + one-fire-per-press `acted[]` + startup baseline); fire branch
-  main.py:561–575. Check debounce edge cases, contact bounce, and the
-  startup baseline if a button reads held at boot (log line
-  "Button baseline (1=pressed): ...").
+  `recording...` plus the `led_acknowledge()` blink. Ask the user "did the
+  screen show recording...?" to split "never fired" from "fired but failed" —
+  a screen change is far easier to see than a 150 ms LED blink.
+- Press path: `button_pressed()` in `main.py` (debounced edge detect +
+  150 ms min-hold + one-fire-per-press `acted[]` + startup baseline +
+  post-action `resync_buttons()`); the fire branch logs the edge and the
+  action outcome. Check the startup baseline if a button reads held at boot
+  (log line "Button baseline (1=pressed): ...").
 - Open COM6 @115200 in a serial terminal (or a short pyserial drain) and
-  reproduce — a fired action always logs (`_handle_action` main.py:370–433
-  logs every outcome: success, 4xx rejection, retry, failure).
+  reproduce — every fired action logs (`_handle_action` logs success, 4xx
+  rejection, retry and failure).
 
 ## 4. Changes made this session (all on the device, byte-verified)
 
@@ -102,13 +116,13 @@ cheaper thanks to the §4.5 change):
   answers at 0x3C.
 
 ### 4.2 `lib/utils.py` — `fmt_duration()`
-Compact formats that always fit 16 chars:
-- `<60 s` → `45 s` · `<1 h` → `7 min 12 s` · `≥1 h` → `1h 02m 03s`
-  (max realistic: `23h 59m 59s` = 11 chars).
-- Style is slightly mixed (`7 min 12 s` vs `1h 02m 03s`) — cosmetic only.
+Compact formats that always fit 16 chars. **Superseded in §4.11**: the format
+is now uniformly compact (`45s` · `7m 12s` · `1h 02m 03s`).
+- Historical format: `<60 s` → `45 s` · `<1 h` → `7 min 12 s` · `≥1 h` →
+  `1h 02m 03s` (max realistic: `23h 59m 59s` = 11 chars).
 - The PC copy's docstring update (stale example + a note about the 16-char
   rule) was deployed + byte-verified in the 2026-10-31 session — the device
-  is fully in sync with `release/` (see §2).
+  is fully in sync with the repo root (see §2).
 
 ### 4.3 `main.py` — all OLED messages redesigned
 Every display string is now ≤16 chars, in a two-line `Label / Status` layout
@@ -281,6 +295,95 @@ branch is for the user to confirm: reboot the router mid-session — the
 screen should show `WiFi / reconnecting...` and recover within a 20 s
 housekeeping tick (no Pico power cycle).
 
+### 4.11 Full code-review pass: reliability, performance, tests, tooling (session 2026-10-31, part 7)
+
+A complete review of the codebase produced this batch. Everything below is
+in the working tree, covered by `make check`, and was deployed + byte-verified
+(§9).
+
+**Reliability / correctness**
+
+- **HTTP responses are always closed** (`lib/scout.py`,
+  `send_api_request`): the request/parse/`response.close()` is wrapped in
+  `try/finally`. The 20 s timer poll used to leak one socket per request.
+  `headers=None` and `body` are only built for POST/DELETE.
+- **Timer auto-clear is 4xx-only** (`resolve_timers`): a transient network /
+  5xx error must not delete a perfectly good running timer. A 4xx
+  (`Duration too long`) still clears the stale timer and re-raises.
+- **Idempotent toggle retries**: before re-raising an ambiguous network error,
+  the timer list is re-read. If the start/stop was actually applied and only
+  the response was lost, the action is reported as successful — the caller's
+  one retry can no longer flip the state (stop → start, or start → stop).
+  `resolve_timers` now stops **all** duplicate matching timers in one press.
+- **Secrets are cached in memory** (`lib/utils.py`): `secrets.json` used to be
+  re-read + JSON-parsed on every API request. `send_api_request` copies the
+  cached `AUTHORIZATION` dict before adding per-request headers, so the cache
+  is never mutated. A failed load is not cached.
+- **Mutable default arguments removed**: `send_data(..., data=None)` copies the
+  caller's dict; `resolve_timers(..., data=None)` builds a fresh payload;
+  `send_api_request(..., headers=None)`.
+- **`drop_timer_tracking()` only for timed actions**: a 4xx on a diaper action
+  no longer clears the display state of an unrelated running timer.
+- **Press timestamp starts the elapsed clock** (`press_ts`): the live timer
+  readout no longer loses the network round-trip.
+- **Shared ended-duration formatter** (`_ended_detail`): one helper decides
+  between `ended <duration>` and the bare duration when the 16-char line is
+  too short.
+- **Timer-poll failures are throttled**: logged at most once a minute instead
+  of every 20 s.
+- **`_wifi_ok_reported` resets** when the link drops, so a reconnect logs
+  `WiFi OK` again; `ensure_wifi(rescan=True)` is used on recovery paths while
+  boot reuses the scan `PicoConnection()` already did (one scan per boot).
+- **Button/encoder debounce + post-action resync**: `lib/pin.py` adds
+  `Debounced` (3 stable samples ≈ 20–30 ms at 100 Hz). Every edge is logged
+  (`btn <label> down/up`, `enc sw down/up`), and `resync_buttons()` runs
+  immediately after a blocking action so a release/re-press during the API
+  call is not swallowed (the §3.2 mitigation). `Pin.irq` capture remains
+  deliberately unimplemented.
+- **Encoder applies all detents, then nudges once**: `led_nudge()` sleeps
+  50 ms, so per-detent blips could lose steps during a fast flick. The poll
+  also speeds up to 2 ms while knob activity is pending.
+- **Display initialised before the radio** (`main.py`): the ~2 s CYW43 settle
+  + scan no longer leaves the OLED blank at boot. The splash shows
+  `BabyScout v2.1`, and `hard_fault()` now writes the reason to the OLED.
+- **`Display.text` redraw cache**: identical `(title, detail)` pairs skip the
+  ~1 KB I2C transfer (the encoder path redraws constantly).
+
+**Performance / dead code**
+
+- Removed unused `gas_burp()` and `previous_child()` (`lib/scout.py`), the old
+  non-persistent LED helpers (`onboard_led`, `led_off`, `led_toggle`,
+  `led_flash_brief`), the unused `access_point_wifi_setup` /
+  `access_point_nearby` (`picoconnection`), and `get_base_path()`
+  (`lib/utils.py`). `next_child()` is kept.
+- `wiring.md`: deleted the stale duplicated sections that followed the
+  sanity-check block; updated the sanity-check text to the current messages
+  and the `make test` / `make deploy` recipes.
+
+**Docs / tests / tooling**
+
+- `README.md` added: controls, setup, secrets shape, deploy/test recipes,
+  display states, troubleshooting.
+- `tests/` added (pytest, 23 tests): encoder decode, `fmt_duration`,
+  secrets cache/validation, `Debounced`, display truncation/redraw cache, and
+  the timer toggle (start, duplicate stop, 4xx clear, ambiguous network
+  errors, dict non-mutation, trailing-slash normalisation). MicroPython
+  modules are stubbed in `tests/conftest.py`.
+- `Makefile` (`test`, `compile`, `check`, `deploy`, `verify`, `reset`,
+  `logs`, `clean`) and `scripts/deploy.sh` / `scripts/verify.sh`
+  (copy → read back → `cmp`, never touching `secrets.json` or
+  `pump_volume.json`).
+- `.gitignore`: `pump_volume.json`, `.pytest_cache/`, `.ruff_cache/`,
+  `.deploy_check`.
+
+**Behaviour changes worth knowing**
+
+- `fmt_duration` is now uniformly compact: `45s`, `7m 12s`, `1h 02m 03s`
+  (previously `45 s`, `7 min 12 s`).
+- `APP_VERSION = "2.1"` is logged at boot and shown on the splash.
+- A BASE_URL without a trailing slash is normalised, and `secrets.json`
+  tokens that already start with `Token ` are not prefixed twice.
+
 ## 5. Current OLED message table (all lines ≤16 chars)
 
 | Situation | Line 1 | Line 2 |
@@ -289,10 +392,10 @@ housekeeping tick (no Pico power cycle).
 | Boot | `BabyScout` | `starting up...` |
 | Press fired (before the API answers) | `<label>` | `recording...` |
 | Timer started (Pico) | `<label>` | `started` |
-| Timer running (Pico) | `<label>` | `45 s` / `7 min 12 s` / `1h 02m 03s` |
+| Timer running (Pico) | `<label>` | `45s` / `7m 12s` / `1h 02m 03s` |
 | Timer running (phone) | `<label>` | `from the app` |
 | Timer running (phone, feeding) | `Feeding` | `from the app` |
-| Timer ended, duration known | `<label>` | `ended 45 s` / `ended 1h 02m 03s` |
+| Timer ended, duration known | `<label>` | `ended 45s` / `ended 1h 02m 03s` |
 | Timer ended, started remotely | `<label>` | `ended` |
 | Immediate action OK | `Recorded` | `<label>` |
 | 4xx rejected | `FAILED` | `<label>` |
@@ -349,89 +452,104 @@ Labels: `Sleep`, `Wet Diaper`, `Solid Diaper`, `Wet + Solid`, `Bottle Feed`,
    (§4.8). If WiFi misbehaves: wait, re-scan, re-associate — never toggle
    the radio off.
 
-## 7. Code map (line numbers at handover)
+## 7. Code map (function names — line numbers drift, so use grep)
 
 **main.py**
-- 17 `hard_fault` · 36–49 boot splash (height-aware) · 66 `ensure_wifi`
+- `APP_VERSION` / startup log · `hard_fault(reason)` (OLED + flashing LED) ·
+  boot splash (height-aware, `BabyScout v2.1`) · `ensure_wifi(rescan=False)`
   (per-stage OLED progress, escalating warm-up, never `active(False)` —
-  §4.8) · 109 `wait_for_babybuddy` · 152 `BABY_SCOUT = wait_for_babybuddy()`
-- 160–215 pump volume (load/save/step, `clamp_pump_volume`,
+  §4.8; reuses the boot scan unless `rescan` is set) · `wait_for_babybuddy()`
+  · `BABY_SCOUT = wait_for_babybuddy()`
+- Pump volume block (load/save/step, `clamp_pump_volume`,
   `breast_pump_action` = center press, volume 0)
-- 221–244 buttons/actions/labels — **index 0 = Sleep (GP2)**; EC11 center
-  push = Breast Pump (not a button key)
-- 250 `MIN_HOLD_MS = 150` · 254 `HEARTBEAT_MS = 30000` (idle log marker —
-  the only hang indicator left, see §4.6)
-- 267 `TIMER_POLL_MS = 20000` · 268 `TIMER_NAMES` (`"feedings": "Feeding"`
-  is generic — the API can't tell which feeding is running)
-- 279–280 `active_timer` / `note_hold_until` globals
-- 283 `note(title, detail)` (4 s hold) · 293 `note_timer_result(result)` —
-  start → `started` + store label/start_ms/timer; stop → `ended <duration>`
-  if this Pico started it, else `ended`
-- 330 `refresh_timer_state()` (20 s poll; matches on the API timer name so a
+- `button_gpio_pins` / `button_actions` / `button_labels` / `button_timed` —
+  **index 0 = Sleep (GP2)**; EC11 center push = Breast Pump (not a button
+  key). `button_timed[i]` says whether a 4xx should drop timer tracking.
+- `MIN_HOLD_MS = 150` · `HEARTBEAT_MS = 30000` (idle log marker — the only
+  hang indicator left, see §4.6)
+- `TIMER_POLL_MS = 20000` · `TIMER_NAMES` (`"feedings": "Feeding"` is
+  generic — the API can't tell which feeding is running)
+- `active_timer` / `note_hold_until` / `_last_refresh_error_log` globals
+- `note(title, detail)` (4 s hold) · `_ended_detail(elapsed)` (shared
+  `ended <duration>` formatter with 16-char fallback) ·
+  `note_timer_result(result, start_ms=None)` — start → `started` + store
+  label/start_ms/timer; stop → `ended <duration>` if this Pico started it,
+  else `ended`
+- `refresh_timer_state()` (20 s poll; matches on the API timer name so a
   Pico-started feeding keeps its own label/start tick; tracks only
-  `timers[0]`; never raises) · 376 `drop_timer_tracking()`
-- 386 `_handle_action(action, label)` — screen **before** LED: timed →
-  `note_timer_result`, immediate → `Recorded`; 4xx → `FAILED` (no retry);
-  5xx/network → `Retrying...` + one retry
-- 458 `button_pressed()` — main loop (no watchdog, §4.6): press fire branch
-  503–520 (instant `recording...` + ack), encoder 522–539, EC11 center
-  541–558, 1 Hz timer display 561–574, timer poll 576–582, heartbeat
-  584–588 · 596 the `button_pressed()` call
+  `timers[0]`; never raises; failures logged at most once a minute) ·
+  `drop_timer_tracking()`
+- `_handle_action(action, label, timed=False, press_ts=None)` — screen
+  **before** LED: timed → `note_timer_result`, immediate → `Recorded`;
+  4xx → `FAILED` (no retry, drop tracking only if `timed`); 5xx/network →
+  `Retrying...` + `ensure_wifi(rescan=True)` + one retry
+- `button_pressed()` — main loop (no watchdog, §4.6): `Debounced` inputs,
+  edge logging, press fire branch (instant `recording...` + ack +
+  `_handle_action` + `resync_buttons()`), encoder (all steps then one
+  `led_nudge()`), EC11 center press (also resynced), 1 Hz timer display,
+  timer poll, heartbeat. Idle sleep 10 ms, 2 ms while knob activity pending.
 
 **lib/scout.py**
-- 48 `send_data` · 62 `resolve_timers(child_id, activity, data, label)` —
-  the start/stop toggle; **both return paths include `"timer": activity`**
-  (the API name) alongside `"started"` / `"label"`; on 4xx auto-`clear_timer`
-  + re-raise (caller shows `FAILED`) · 109 `set_timer` · 123 `get_timer` ·
-  136 `list_timers` · 151 `clear_timer` · 161 `sleep(child_id)` (→
-  `return resolve_timers(..., "sleep", label="Sleep")`) · 169 `tummy_time`
-  · 177 `breast_pump` · 233 `breast_feed` · 245 `left_breast` · 257
-  `right_breast` · 269 `bottle_feed` — **all seven `return
-  resolve_timers(...)`** (the missing returns were the §4.5 root cause) ·
-  312 `connect_to_baby_buddy(base_url, retries, delay)` · 376
-  `send_api_request`
+- `send_data(child_id, activity, data=None)` (copies the caller's dict) ·
+  `resolve_timers(child_id, activity, data=None, label=None)` — the
+  start/stop toggle; **both return paths include `"timer": activity`** (the
+  API name) alongside `"started"` / `"label"`. Stops ALL matching duplicate
+  timers; on 4xx auto-`clear_timer` + re-raise (caller shows `FAILED`); on an
+  ambiguous network/5xx error re-reads timers and reports success if the
+  state already changed. · `set_timer` · `get_timer` · `list_timers` ·
+  `clear_timer` · `sleep` · `tummy_time` · `breast_pump` · `breast_feed` ·
+  `left_breast` · `right_breast` · `bottle_feed` — **all timed actions
+  `return resolve_timers(...)`** (the missing returns were the §4.5 root
+  cause) · `connect_to_baby_buddy(base_url, retries, delay)` ·
+  `send_api_request(base_url, path, headers=None, data=None, timeout=...)`
+  (closes the response in `finally`, copies auth headers, normalises the
+  base URL in `Scout.__init__`).
 
-**lib/display.py** — 22–23 `DISPLAY_WIDTH/HEIGHT` (128/64) ·
-`find_ssd1306()` (scans 0x3C then 0x3D) · `Display.text()` (16-char cap,
-height-aware y-positions). A missing/broken display is a no-op by design —
-it can never stop the app working.
+**lib/display.py** — `DISPLAY_WIDTH/HEIGHT` (128/64) · `find_ssd1306()`
+(scans 0x3C then 0x3D) · `Display.text()` (16-char cap, height-aware
+y-positions, identical-redraw cache). A missing/broken display is a no-op by
+design — it can never stop the app working.
 
-**lib/utils.py** — 10 `log(msg)` (elapsed-since-boot prefix, serial only) ·
-21 `fmt_duration(ms)` (compact, ≤11 chars) · 42 `retrieve_auth_variables`
-· 62 `auth_variables_valid` · 90 `join_path` · 100 `partial`.
-**lib/pin.py** — `create_button`, `button_is_pressed`, LED
-functions, `create_encoder`. **lib/encoder.py** — EC11 decode.
+**lib/utils.py** — `log(msg)` (elapsed-since-boot prefix, serial only) ·
+`fmt_duration(ms)` (compact `45s` / `7m 12s` / `1h 02m 03s`) ·
+`retrieve_auth_variables` (cached, adds `Token ` once) ·
+`auth_variables_valid` · `join_path` · `partial`.
+**lib/pin.py** — `create_button`, `button_is_pressed`, persistent LED
+functions, `create_encoder`, `Debounced`. **lib/encoder.py** — EC11 decode.
 
 ## 8. Deploy / test recipes (proven this session)
 
+All from the repo root. WSL uses the Windows Python for COM ports; native
+Linux/macOS use `MPREMOTE="python3 -m mpremote"` and the device node.
+
 ```bash
-cd c:/Users/pnguy/Downloads/pico-2-w-babyscout/release
+# 0) check the device is actually attached first
+python.exe -c "import serial.tools.list_ports as lp; print(lp.comports())"
 
-# 0) check the device is actually attached first!
-timeout 15 python -c "import serial.tools.list_ports as lp; print(lp.comports())"
+# 1) host tests + syntax check (also clears __pycache__)
+make check
 
-# 1) kill stale python (COM6 locks)
-for pid in $(tasklist //FI "IMAGENAME eq python.exe" //FO CSV //NH 2>/dev/null | grep -o '"[0-9]*"' | tr -d '"'); do taskkill //PID $pid //F >/dev/null 2>&1; done
-sleep 1
+# 2) deploy every source file, byte-verify, reset
+make deploy PORT=COM6
 
-# 2) syntax-check (clean caches after)
-python -m py_compile main.py lib/display.py lib/utils.py && rm -rf __pycache__ lib/__pycache__
+# 3) verify an existing device without changing it
+make verify PORT=COM6
 
-# 3) deploy a file
-timeout 15 python -m mpremote connect COM6 cp main.py :main.py
+# 4) interactive serial console (boot log / button edge logs)
+make logs PORT=COM6
 
-# 4) byte-verify PC copy == device copy (the invariant we maintained)
-timeout 15 python -m mpremote connect COM6 cp :main.py ./vcheck && cmp main.py vcheck && echo MATCH; rm -f vcheck
+# 5) reboot only
+make reset PORT=COM6
 
-# 5) reboot the app
-timeout 15 python -m mpremote connect COM6 reset
-
-# 6) run a one-shot script ON the device (RELIABLE form — local path, one session)
-timeout 25 python -m mpremote connect COM6 run my_probe.py
+# 6) one-shot script ON the device (RELIABLE: local path, one session)
+timeout 25 python.exe -m mpremote connect COM6 run my_probe.py
 
 # 7) list device root
-timeout 15 python -m mpremote connect COM6 ls :
+python.exe -m mpremote connect COM6 ls :
 ```
+
+If a stale `python.exe` holds COM6, close it (or kill the process) and retry.
+`make deploy` never copies `secrets.json` or `pump_volume.json`.
 
 ## 9. Verified this session (evidence)
 
@@ -487,20 +605,46 @@ timeout 15 python -m mpremote connect COM6 ls :
   self-recovery in the 20 s housekeeping tick, `_wait_connected` poll 2 s
   -> 0.5 s, ticks-wrap fix in the timer-display gate. Deployed + reset;
   device probe: WiFi up (192.168.1.175), main loop at ~22.7 s uptime.
+- Session 2026-10-31 (part 7, §4.11): `make check` → **23 passed**;
+  `git diff --check` clean. `make deploy PORT=COM6` copied all 9 source
+  files, read each back and reported **MATCH** for every one. Boot log after
+  reset: `Display: SSD1306 found at 0x3c` @ **0.3 s** (display now before the
+  radio) · `BabyScout v2.1 starting` · `WLAN Connected` (one retry) ·
+  `Connected to BabyBuddy - ready` @ 25.3 s · `Button baseline (1=pressed):
+  [0, 0, 0, 0, 0, 0, 0, 0, 0]`. Read-only probe: `BASE_URL
+  https://babybuddy.pythonpaul.net/api/` · `CHILD_IDS [1]` · `TIMERS []`.
+- Session 2026-10-31 (part 7, live physical test with serial capture):
+  knob clockwise 5 detents → `Pump volume` 110/115/120/125/130 ml saved,
+  then counter-clockwise 3 → 125/120/115 ml saved (each detent was slower
+  than the 800 ms save delay, hence one flash write per detent).
+  Sleep press → `btn Sleep down` → `Started Sleep` → `btn Sleep up`;
+  second press → `Recorded Sleep`; Wet Diaper → `Recorded Wet Diaper
+  Change`; encoder center → `Started Breast Pump` / `Recorded Breast Pump`;
+  Bottle Feed → `Started Bottle Feed` / `Recorded Bottle Feed`. Every press
+  produced a `down` **and** `up` edge log, and every action reached the API
+  on the first attempt (no retries). After the test, a read-only probe showed
+  `ACTIVE_TIMERS []`, and `make verify PORT=COM6` reported **MATCH** for all
+  9 files — the device is in sync with the working tree.
 
 ## 10. Suggested next steps (ordered)
 
-1. §3.1 is done (user-confirmed 2026-10-31). Remaining open item: the
-   **§3.2 stop-press incident** (one Sleep press never stopped a
-   known-active timer) — still unexplained; reproduce with serial open if
-   it happens again.
-2. Cold-boot check for §4.8: power-cycle the Pico (unplug USB, re-plug) a
-   few times and confirm WiFi now joins without another power cycle — the
-   screen should walk `scanning...` → `trying RileysBud` → the IP, and the
-   serial log shows the escalating warm-up rounds if any attempt fails.
-   Also verifies §4.10: reboot the router mid-session — the screen should
-   show `WiFi / reconnecting...` and recover within a 20 s tick (no Pico
-   power cycle needed).
-3. Optional polish (only if asked): unify `fmt_duration` style;
-   `refresh_timer_state()` tracks only `timers[0]` when multiple different
-   timers run (documented behaviour, probably fine).
+1. **§3.2 follow-up:** the §4.11 debounce + edge logging + post-action resync
+   are deployed, and a normal start→stop cycle passed in the live test.
+   The original failure needed a **release + re-press while the first API
+   call was still in flight**; that exact timing was not reproduced. If it
+   recurs, open the serial console (`make logs PORT=COM6`) and check whether
+   the second press produced a `btn <label> down` line. If it did, the
+   problem is the action path; if it did not, add `Pin.irq` edge capture
+   (deliberately deferred so far).
+2. **Cold-boot check (§4.8):** power-cycle the Pico (unplug USB, re-plug) a
+   few times and confirm WiFi joins without another power cycle — the screen
+   should walk `scanning...` → `trying RileysBud` → the IP, and the serial
+   log shows the escalating warm-up rounds if any attempt fails.
+3. **Router-drop check (§4.10):** reboot the router mid-session — the screen
+   should show `WiFi / reconnecting...` and recover within a 20 s tick (no
+   Pico power cycle needed). This also exercises the `rescan=True` recovery
+   path added in §4.11.
+4. Optional polish (only if asked): `refresh_timer_state()` tracks only
+   `timers[0]` when multiple *different* timers run (documented behaviour,
+   probably fine); the volume save currently writes flash once per pause
+   longer than 800 ms, which is harmless but could be coalesced further.

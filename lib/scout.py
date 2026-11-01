@@ -27,6 +27,10 @@ class Scout:
         base_url(str): url that points to the babybuddy api e.g. 192.168.1.20:32000/api/
     """
     def __init__(self, base_url, timeout=CONNECT_TIMEOUT):
+        # Normalise the trailing slash once: send_api_request() builds URLs as
+        # base_url + path + "/", so a BASE_URL without it would 404.
+        if base_url and not base_url.endswith("/"):
+            base_url += "/"
         self.base_url = base_url
         self.children = []
         self.init_children(timeout=timeout)
@@ -46,7 +50,7 @@ class Scout:
         for child in children:
             self.children.append(child["id"])
 
-    def send_data(self, child_id, activity, data={}):
+    def send_data(self, child_id, activity, data=None):
         """
         Method for sending api request for specific activities for a specific child
 
@@ -56,21 +60,32 @@ class Scout:
             data(dict): Dictionary containing extra information e.g. timers etc.
 
         """
-        path = activity
-        data["child"] = child_id
-        send_api_request(self.base_url, path, data=data)
+        # Copy so the caller's dict is never mutated (the old default {} was
+        # shared between calls and got a "child" key added on every request).
+        payload = dict(data) if data else {}
+        payload["child"] = child_id
+        return send_api_request(self.base_url, activity, data=payload)
 
-    def resolve_timers(self, child_id, activity, data={}, label=None):
+    def resolve_timers(self, child_id, activity, data=None, label=None):
         """
         Toggle a timed activity (feedings, sleep, ...):
           - no timer running  -> START one (first press).
-          - a timer running   -> END it, which records the activity with its
-                                elapsed time.
+          - timer(s) running  -> END them, which records the activity with its
+                                elapsed time. ALL matching timers are stopped:
+                                duplicates left behind by the phone app would
+                                otherwise need one press each.
 
-        Robustness: if BabyBuddy rejects the end (e.g. 'Duration too long'
-        because the timer was left running far too long), the stale timer is
-        cleared so the NEXT press starts fresh, and the error is re-raised for a
-        clear, non-retrying failure (handled by the caller's crash guard).
+        Robustness:
+          * A 4xx rejection when stopping (e.g. 'Duration too long') means the
+            stale timer can never be recorded, so it is cleared and the error
+            re-raised for a clear, non-retrying failure.
+          * A transient error (network / 5xx) is AMBIGUOUS: the request may
+            have been applied even though the response was lost. Before
+            re-raising, the timer list is re-read; if the state already
+            changed, the action is reported as done. This makes the caller's
+            one retry safe - blindly retrying a toggle could otherwise start a
+            new timer right after a successful stop (or stop one right after a
+            successful start).
 
         params:
             child_id(int): child to act for
@@ -83,26 +98,61 @@ class Scout:
             tracking the running timer by its API name (see main.py).
         """
         name = label or activity
-        current_timer = self.get_timer(child_id, activity)
-        if not current_timer:
-            self.set_timer(child_id, activity)
+        matching = [
+            timer for timer in self.list_timers(child_id)
+            if timer.get("name") == activity
+        ]
+        if not matching:
+            try:
+                self.set_timer(child_id, activity)
+            except Exception:
+                # Ambiguous start: if a timer appeared anyway, the request was
+                # applied and only the response was lost.
+                try:
+                    if self.get_timer(child_id, activity) is not None:
+                        utils.log("Started " + name +
+                                  " (response lost, timer is running).")
+                        return {"label": name, "started": True, "timer": activity}
+                except Exception:
+                    pass
+                raise
             utils.log("Started " + name + " - press again to stop & record it.")
             return {"label": name, "started": True, "timer": activity}
 
         end_data = dict(data) if data else {}
-        end_data["timer"] = current_timer["id"]
         try:
-            send_api_request(self.base_url, activity, data=end_data)
-        except Exception:
-            # Rejected (typically a 400 'Duration too long'): this timer was left
-            # running far too long. Clear it so the next press starts fresh, then
-            # re-raise so the caller shows a clear (non-retrying) failure.
+            for timer in matching:
+                end_data["timer"] = timer["id"]
+                send_api_request(self.base_url, activity, data=end_data)
+        except Exception as e:
+            code = getattr(e, "code", None)
+            if code is not None and 400 <= code < 500:
+                # Rejected (typically 400 'Duration too long'): this timer was
+                # left running far too long and can never be recorded. Clear it
+                # so the next press starts fresh, then re-raise so the caller
+                # shows a clear (non-retrying) failure.
+                cleared = 0
+                for timer in matching:
+                    try:
+                        self.clear_timer(timer["id"])
+                        cleared += 1
+                    except Exception:
+                        pass
+                if cleared:
+                    utils.log("Cleared stale " + name +
+                              " (it had been running too long).")
+                else:
+                    utils.log("Could not auto-clear the stale " + name +
+                              " - clear it in BabyBuddy, then start a fresh one.")
+                raise
+            # Transient failure: did the stop actually apply before the
+            # response was lost? If the timer is gone, treat it as recorded.
             try:
-                self.clear_timer(current_timer["id"])
-                utils.log("Cleared stale " + name + " (it had been running too long).")
+                if self.get_timer(child_id, activity) is None:
+                    utils.log("Recorded " + name + " (response lost, timer is gone).")
+                    return {"label": name, "started": False, "timer": activity}
             except Exception:
-                utils.log("Could not auto-clear the stale " + name +
-                          " - clear it in BabyBuddy, then start a fresh one.")
+                pass
             raise
         utils.log("Recorded " + name + ".")
         return {"label": name, "started": False, "timer": activity}
@@ -188,15 +238,6 @@ class Scout:
             rotary encoder (0 = "pumped, volume not entered").
         """
         return self.resolve_timers(child_id, "pumping", data={"amount": amount}, label="Breast Pump")
-
-    def gas_burp(self, child_id):
-        """
-        Log a gas/burp. This BabyBuddy build has NO dedicated gas/burp event type
-        (confirmed live: /api/gas/ -> 404), so it is recorded as a free-text note -
-        the closest one-tap event type that does exist (/api/notes/).
-        """
-        self.send_data(child_id, "notes", {"note": "Gas / burp"})
-        utils.log("Recorded Gas / Burp")
 
     def wet_diaper(self, child_id):
         """
@@ -295,33 +336,18 @@ class Scout:
         self.child_index = new_index
         return self.children[new_index]
 
-    def previous_child(self):
-        """
-        Method that allows stepping to the previous child in list, or returning back to the end
-        """
-        if len(self.children) == 0:
-            raise IndexError("No children setup in BabyBuddy")
-        if self.child_index == None:
-            self.child_index = len(self.children) - 1 
-            return self.children[self.child_index]
-        new_index = self.child_index - 1
-        if new_index < 0:
-            new_index = len(self.children) - 1 
-        self.child_index = new_index
-        return self.children[new_index]
-
 def connect_to_baby_buddy(base_url, retries=5, delay=2):
     """
     Ensure that connectivity can be established to a BabyBuddy instance.
     Retries a bounded number of times to ride out transient failures or a slow
-    startup, then raises OSError so the caller can fall back to AP setup mode
-    (rather than looping forever or crashing on a non-JSON response).
+    startup, then raises OSError so the caller can retry (rather than looping
+    forever here or crashing on a non-JSON response).
     """
     for attempt in range(1, retries + 1):
         try:
             # Scout's default timeout is 5s (short), so this probe gives up
-            # quickly -> the LED can re-blink + retry instead of hanging for
-            # ~30s on a slow Cloudflare 502. (Button actions keep no timeout.)
+            # quickly -> the LED can re-blink + retry instead of hanging on a
+            # slow Cloudflare 502. (Button actions use ACTION_TIMEOUT.)
             baby_buddy = Scout(base_url)
         except (OSError, ValueError) as e:
             # OSError: host unreachable / connection refused / timeout.
@@ -368,13 +394,13 @@ def _parse_json_response(response, url):
     # 2xx (or unknown status) but the body is still not valid JSON.
     try:
         return json.loads(body)
-    except ValueError:
+    except (ValueError, TypeError):
         snippet = (body or b"")[:200]
         raise ValueError("HTTP " + str(status) + " from " + url +
                          " but body is not JSON: " + repr(snippet))
 
 
-def send_api_request(base_url, path, headers={}, data=None, timeout=ACTION_TIMEOUT, method=None):
+def send_api_request(base_url, path, headers=None, data=None, timeout=ACTION_TIMEOUT, method=None):
     """
     Function used to send api requests to BabyBuddy Instance
 
@@ -399,7 +425,9 @@ def send_api_request(base_url, path, headers={}, data=None, timeout=ACTION_TIMEO
             "Could not load secrets.json from the filesystem root - "
             "check the file exists and has valid AUTHORIZATION data"
         )
-    auth_variables = secrets["AUTHORIZATION"]
+    # Copy the cached dict: per-request headers (User-Agent, Content-Type) must
+    # not leak back into the cached secrets object.
+    auth_variables = dict(secrets["AUTHORIZATION"])
     # Send a real User-Agent (urequests sends none by default; Cloudflare WAF can
     # block UA-less automated clients with a 403 HTML page).
     auth_variables["User-Agent"] = "BabyBuddy-Scout/1.0 (Raspberry Pi Pico W)"
@@ -410,23 +438,28 @@ def send_api_request(base_url, path, headers={}, data=None, timeout=ACTION_TIMEO
     # socket) so a stalled request fails fast + clearly instead of hanging.
     m = method.lower() if method else ("post" if data else "get")
 
+    body = None
     if m == "post":
         body = json.dumps(data)
         auth_variables["Content-Type"] = "application/json"
-        if timeout is not None:
-            return _parse_json_response(
-                requests.post(url=url, headers=auth_variables, data=body, timeout=timeout), url
-            )
-        return _parse_json_response(requests.post(url=url, headers=auth_variables, data=body), url)
-
     if m == "delete":
-        if timeout is not None:
-            return _parse_json_response(
-                requests.delete(url=url, headers=auth_variables, timeout=timeout), url
-            )
-        return _parse_json_response(requests.delete(url=url, headers=auth_variables), url)
+        request = requests.delete
+    elif m == "post":
+        request = requests.post
+    else:
+        request = requests.get
 
-    # get
     if timeout is not None:
-        return _parse_json_response(requests.get(url=url, headers=auth_variables, timeout=timeout), url)
-    return _parse_json_response(requests.get(url=url, headers=auth_variables), url)
+        response = request(url=url, headers=auth_variables, data=body, timeout=timeout)
+    else:
+        response = request(url=url, headers=auth_variables, data=body)
+
+    # Always release the socket: urequests does not close it for us, and a
+    # long-running Pico (timer poll every 20 s) would otherwise leak sockets.
+    try:
+        return _parse_json_response(response, url)
+    finally:
+        try:
+            response.close()
+        except Exception:
+            pass

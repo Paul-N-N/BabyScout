@@ -13,3 +13,9 @@ cleanup_backup/
 # Python / MicroPython build artifacts
 __pycache__/
 *.pyc
+.pytest_cache/
+.ruff_cache/
+.deploy_check
+
+# Device-local state if it is ever copied down for inspection
+pump_volume.json

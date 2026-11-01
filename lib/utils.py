@@ -21,8 +21,8 @@ def log(msg):
 def fmt_duration(ms):
     """
     Human-readable duration from milliseconds, e.g.
-      45000     -> "45 s"
-      4320000   -> "7 min 12 s"
+      45000     -> "45s"
+      432000    -> "7m 12s"
       3723000   -> "1h 02m 03s"
     Compact on purpose: every variant must stay within the OLED's 16-char
     line limit (this build's framebuf font is 8 px wide at scale 1).
@@ -35,27 +35,46 @@ def fmt_duration(ms):
     if h:
         return str(h) + "h " + ("%02d" % m) + "m " + ("%02d" % s) + "s"
     if m:
-        return str(m) + " min " + ("%02d" % s) + " s"
-    return str(s) + " s"
+        return str(m) + "m " + ("%02d" % s) + "s"
+    return str(s) + "s"
+
+
+# Parsed secrets.json, cached after the first successful load. The file is
+# read on EVERY API request otherwise (flash read + JSON parse per button press
+# and per 20 s timer poll). A failed load is not cached, so it is retried.
+_secrets_cache = None
 
 
 def retrieve_auth_variables(auth_path):
     """
     Open and JSON load authorization variables, all stuff contained in secrets.json
 
+    The parsed dict is cached in memory after the first successful load (see
+    _secrets_cache) so API calls don't touch flash every time. Callers must
+    copy the AUTHORIZATION dict before adding per-request headers.
+
     params:
 
         auth_path(str): string of path that will be opened and json loaded.
     """
+    global _secrets_cache
+    if _secrets_cache is not None:
+        return _secrets_cache
     try:
         with open(auth_path) as open_auth:
             read_auth = json.load(open_auth)
-            if "AUTHORIZATION" in read_auth.keys():
-                if "Authorization" in read_auth["AUTHORIZATION"].keys():
-                    if "Token" not in read_auth["AUTHORIZATION"]["Authorization"]:
-                        read_auth["AUTHORIZATION"]["Authorization"] = "Token " + read_auth["AUTHORIZATION"]["Authorization"]
-            return read_auth
-    except:
+        if not isinstance(read_auth, dict):
+            return None
+        auth = read_auth.get("AUTHORIZATION")
+        if isinstance(auth, dict):
+            token = auth.get("Authorization")
+            # Only add the scheme when one is missing: a token that already
+            # starts with "Token " (or any other scheme) is left untouched.
+            if isinstance(token, str) and not token.startswith("Token "):
+                auth["Authorization"] = "Token " + token
+        _secrets_cache = read_auth
+        return read_auth
+    except Exception:
         return None
 
 
@@ -66,25 +85,18 @@ def auth_variables_valid(loaded_auth):
     params:
         loaded_auth(loaded json): json object imported into python that contains the secrets values
     """
-    if not loaded_auth:
+    if not isinstance(loaded_auth, dict):
         return False
     ssids = loaded_auth.get("SSIDS_PASSWORD")
     base_url = loaded_auth.get("BASE_URL")
     auth = loaded_auth.get("AUTHORIZATION")
-    if not ssids or not base_url or not auth:
+    if not isinstance(ssids, dict) or not ssids:
+        return False
+    if not isinstance(base_url, str) or not base_url:
+        return False
+    if not isinstance(auth, dict) or not auth.get("Authorization"):
         return False
     return True
-
-
-def get_base_path(path):
-    """
-    Helper function to retun base path e.g. test/best/rest -> test/best
-
-    params:
-        path(str): str representation of path check above for example
-    """
-    split_path = path.split("/")
-    return "/".join(split_path[0:-1])
 
 
 def join_path(*args):

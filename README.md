@@ -1,0 +1,137 @@
+# BabyScout
+
+A Raspberry Pi Pico W baby-activity tracker for
+[BabyBuddy](https://github.com/babybuddy/babybuddy): nine physical buttons and
+a rotary encoder record sleep, diapers, feeds, tummy time and breast-pump
+volume with one press, and an SSD1306 OLED shows exactly what happened.
+
+No phone, no browser, no app — the buttons are the interface. Every action is
+logged to BabyBuddy over WiFi, and the display/LED give honest feedback about
+whether it was actually recorded.
+
+## Controls
+
+| Input | Action |
+|---|---|
+| GP2 button | Sleep (start/stop timer) |
+| GP3 / GP4 / GP5 | Wet / Solid / Wet + Solid diaper (immediate) |
+| GP6 | Bottle feed (start/stop timer) |
+| GP7 / GP8 / GP9 | Left breast / Breast feed / Right breast (start/stop timer) |
+| GP10 | Tummy time (start/stop timer) |
+| EC11 turn | Pump volume, ±5 ml per detent (10–500 ml, auto-saved) |
+| EC11 center press | Breast pump (start/stop timer) |
+
+Timed actions toggle: the first press starts a BabyBuddy timer, the second
+press stops and records it. The OLED shows `started`, the live elapsed time,
+then `ended <duration>`.
+
+Full pinout, parts list and wiring diagram: **[wiring.md](wiring.md)**.
+
+## Repository layout
+
+```
+main.py                 app entry point: boot, buttons, encoder, display, loop
+lib/scout.py            BabyBuddy API client + timer start/stop logic
+lib/utils.py            secrets loading/cache, logging, duration formatting
+lib/display.py          optional SSD1306 OLED (missing display is a no-op)
+lib/pin.py              buttons, status LED, debounce
+lib/encoder.py          EC11 quadrature decoder
+picoconnection/         WiFi association (multi-SSID, retries)
+tests/                  host-side pytest suite (MicroPython modules stubbed)
+scripts/                deploy + byte-verify helpers
+HANDOVER.md             detailed engineering history and field notes
+```
+
+## Setup
+
+1. Flash a **MicroPython** build for the Pico W (the one used here is
+   feature-limited — see `HANDOVER.md` §6).
+2. Create `secrets.json` in the repo root (never commit it):
+
+   ```json
+   {
+     "SSIDS_PASSWORD": {
+       "YourWiFiSSID": "your-wifi-password"
+     },
+     "BASE_URL": "https://your-babybuddy-tunnel.example/api/",
+     "AUTHORIZATION": {
+       "Authorization": "your-babybuddy-token"
+     }
+   }
+   ```
+
+   `SSIDS_PASSWORD` may contain several networks; they are tried in order.
+   `BASE_URL` must include the API prefix (`/api/`). The token may be given
+   with or without the `Token ` prefix.
+3. Copy `secrets.json` to the device **once** (it is not part of a normal
+   deploy, and `make deploy` never overwrites it):
+
+   ```bash
+   python.exe -m mpremote connect COM6 cp secrets.json :secrets.json
+   ```
+
+4. Deploy the code:
+
+   ```bash
+   make deploy PORT=COM6
+   ```
+
+   The script copies every source file, reads each one back, byte-compares it,
+   and resets the Pico. Use `make verify PORT=COM6` to check an existing device
+   without changing it.
+
+### Linux / macOS
+
+`python.exe` is the WSL bridge to the Windows Python that owns the COM port.
+On a native Linux/macOS host use the device node instead:
+
+```bash
+make deploy PORT=/dev/ttyACM0 MPREMOTE="python3 -m mpremote"
+```
+
+## Development
+
+The pure logic (encoder decoding, duration formatting, timer toggle decisions,
+display truncation, debounce) is tested on the host with MicroPython modules
+stubbed out:
+
+```bash
+make test      # pytest
+make compile   # py_compile every source file
+make check     # both
+```
+
+There is no CI; run `make check` before deploying.
+
+## Display and LED states
+
+| Situation | OLED | LED |
+|---|---|---|
+| Booting | `BabyScout` / `starting up...` | off, then blinking while not ready |
+| Ready | `BabyScout ready` / `press a button` | solid on |
+| Press fired | `<label>` / `recording...` | quick acknowledge blink |
+| Recorded | `Recorded` / `<label>` | success pattern |
+| Timer running | `<label>` / `45s` (live) | solid on |
+| Timer ended | `<label>` / `ended 45s` | success pattern |
+| Rejected / unreachable | `FAILED` / `<label>` | failure pattern (ends dark) |
+| WiFi down | `WiFi` / `reconnecting...` | blinking while not ready |
+
+The display is optional: if it is missing or stops answering, the app keeps
+running and the serial log remains the diagnostic channel.
+
+## Troubleshooting
+
+- **`failed to access COM6`** — another program (usually a stale `python.exe`)
+  owns the port. Close it and retry. Check the port exists with:
+  `python.exe -c "import serial.tools.list_ports as lp; print(lp.comports())"`.
+- **Nothing on the OLED** — check I2C wiring: this build requires SDA=GP14 and
+  SCL=GP15 (see [wiring.md](wiring.md) §3). The app still works without it.
+- **A press did nothing** — watch the serial console (`make logs PORT=COM6`).
+  Every accepted edge logs `btn <label> down`, and every action logs its
+  outcome. A 4xx from BabyBuddy is logged with the reason and is not retried.
+- **Timer left running too long** — BabyBuddy rejects it (`Duration too long`).
+  BabyScout clears the stale timer and shows `FAILED`; press again to start
+  fresh.
+
+For the full engineering history, API details, tooling quirks and open items,
+see **[HANDOVER.md](HANDOVER.md)**.
