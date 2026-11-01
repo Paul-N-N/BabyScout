@@ -14,6 +14,17 @@ This is a fork of [MikeSchapp/BabyScout](https://github.com/MikeSchapp/BabyScout
 project's one-button-per-activity concept, extended with an EC11 encoder row,
 an SSD1306 OLED and the hardened WiFi/timer design documented below.
 
+## What it looks like
+
+The reference build: the 3D-printed macropad from *Bill of materials*, labeled
+two-color keycaps, the EC11 pump knob, and the SSD1306 display.
+
+<p align="center">
+  <img src="assets/scout-1.jpg" width="280" alt="Ready screen: Sun 11/01 11:22A, BabyScout ready, Pump 110 ml">
+  <img src="assets/scout-2.jpg" width="280" alt="Sleep timer running: Sleep, 16 s, since 11:22A">
+  <img src="assets/scout-3.jpg" width="280" alt="Timer finished: Sleep ended 21 s, Pump 110 ml, at 11:23A">
+</p>
+
 ## Differences from the original
 
 Compared to [MikeSchapp/BabyScout](https://github.com/MikeSchapp/BabyScout)
