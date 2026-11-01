@@ -32,6 +32,24 @@ then `ended <duration>`.
 
 Full pinout, parts list and wiring diagram: **[wiring.md](wiring.md)**.
 
+## Bill of materials
+
+Everything except the Pico is interchangeable — the links are the parts used for
+the reference build.
+
+| Part | Used | Notes |
+|---|---|---|
+| 1× microcontroller | [Raspberry Pi Pico 2 W](https://www.raspberrypi.com/products/raspberry-pi-pico-2/?variant=pico-2-w) | an original [Pico W](https://www.raspberrypi.com/products/raspberry-pi-pico/) works too |
+| 1× status display | [ELEGOO 0.96" SSD1306 OLED](https://www.amazon.com/ELEGOO-Display-Compact-Self-Luminous-Projects/dp/B0D2RMQQHR) | the **I2C** version, not SPI; any 0.96" 128×64 SSD1306 module works |
+| 1× rotary knob | [EC11 encoder with center push](https://www.amazon.com/dp/B0G48Z8B9Q) | turn = pump volume, center press = breast pump |
+| 9× keys | [blue MX-style switches](https://www.amazon.com/s?k=keyboard+switches+blue+mx&i=electronics) | clicky tactiles; any momentary 100%-pitch switch works |
+| 1× enclosure | ["Raspberry Pi Pico Macropad"](https://www.printables.com/model/542200-raspberry-pi-pico-macropad) by Jason Giroux on Printables | 3D-printed |
+| ~25 jumper wires | — | plus a USB-C cable (5 V power) |
+
+For labeled keys, the [Vostok Labs keycap legend generator](https://vostoklabs.github.io/SVG-keycap-generator/)
+turns any text or icon into a print-ready two-color 3MF keycap — printing one per
+action (`SLEEP`, `WET`, ...) makes the pad self-explanatory at arm's reach.
+
 ## Repository layout
 
 ```
