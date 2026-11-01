@@ -18,13 +18,13 @@ Everything in this file matches the deployed code exactly
 | 9 keyboard switches (momentary) | 2 each | electrically identical to tactile buttons |
 | EC11 rotary encoder with center push button | 5 (A, B, C, GND, +V) | 3–4 wires used |
 | SSD1306 OLED 0.96" I2C module | 4 (GND, VCC, SCL, SDA) | **I2C version, not SPI** |
-| Pico 2 W | — | powered via USB-C (5 V) |
+| Pico 2 W | — | powered via micro-USB (5 V) |
 | Jumper wires | — | ~25 wires |
 
 ## Master diagram
 
 ```
-                        USB-C 5V (power in)
+                       micro-USB 5V (power in)
         ┌─────────────────────────────────────────────────────────┐
         │                         PICO 2 W                        │
   LEFT  │                                                             RIGHT
@@ -126,7 +126,7 @@ The module has internal pull-ups + regulator: no external parts needed.
 
 ## 4) Power
 
-- Pico powered from USB-C (5 V wall charger or hub)
+- Pico powered from micro-USB (5 V wall charger or hub)
 - 3V3 pin (13/27/40) supplies the OLED (~20–30 mA) — well within budget
 - Switches & encoder are pure signal (no supply needed)
 - Do NOT connect VCC to the 5V/VIN pins, and do not back-power the 3V3 pin

@@ -44,7 +44,7 @@ the reference build.
 | 1× rotary knob | [EC11 encoder with center push](https://www.amazon.com/dp/B0G48Z8B9Q) | turn = pump volume, center press = breast pump |
 | 9× keys | [blue MX-style switches](https://www.amazon.com/s?k=keyboard+switches+blue+mx&i=electronics) | clicky tactiles; any momentary 100%-pitch switch works |
 | 1× enclosure | ["Raspberry Pi Pico Macropad"](https://www.printables.com/model/542200-raspberry-pi-pico-macropad) by Jason Giroux on Printables | 3D-printed |
-| ~25 jumper wires | — | plus a USB-C cable (5 V power) |
+| ~25 jumper wires | — | plus a micro-USB cable (5 V power) |
 
 For labeled keys, the [Vostok Labs keycap legend generator](https://vostoklabs.github.io/SVG-keycap-generator/)
 turns any text or icon into a print-ready two-color 3MF keycap — printing one per
@@ -74,8 +74,8 @@ your port with `PORT=...` in the commands.
 
 1. Flash **MicroPython** for the Pico 2 W from
    [micropython.org](https://micropython.org/download/RPI_PICO2_W/): hold
-   BOOTSEL while plugging in the USB-C lead, then copy the `.uf2` file onto the
-   `RP2350` drive. The original Pico W works too
+   BOOTSEL while plugging in the micro-USB lead, then copy the `.uf2` file
+   onto the `RP2350` drive. The original Pico W works too
    ([RPI_PICO_W](https://micropython.org/download/RPI_PICO_W/)).
 2. Create `secrets.json` in the repo root (never commit it):
 
