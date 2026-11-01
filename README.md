@@ -9,6 +9,11 @@ No phone, no browser, no app — the buttons are the interface. Every action is
 logged to BabyBuddy over WiFi, and the display/LED give honest feedback about
 whether it was actually recorded.
 
+This is a fork of [MikeSchapp/BabyScout](https://github.com/MikeSchapp/BabyScout)
+(Michael Schappacher, BSD-2-Clause — see [LICENSE](LICENSE)): the original
+project's one-button-per-activity concept, extended with an EC11 encoder row,
+an SSD1306 OLED and the hardened WiFi/timer design documented below.
+
 ## Controls
 
 | Input | Action |
@@ -39,13 +44,15 @@ lib/encoder.py          EC11 quadrature decoder
 picoconnection/         WiFi association (multi-SSID, retries)
 tests/                  host-side pytest suite (MicroPython modules stubbed)
 scripts/                deploy + byte-verify helpers
-HANDOVER.md             detailed engineering history and field notes
 ```
 
 ## Setup
 
-1. Flash a **MicroPython** build for the Pico W (the one used here is
-   feature-limited — see `HANDOVER.md` §6).
+1. Flash a **MicroPython** build for the Pico W. This app is developed and
+   verified against the custom BabyScout firmware published with the upstream
+   project ([releases](https://github.com/MikeSchapp/BabyScout/releases)) — a
+   feature-limited build (no `machine.Timer`; `machine.WDT` takes no arguments
+   and auto-arms a fixed ~5 s window) that the code is written around.
 2. Create `secrets.json` in the repo root (never commit it):
 
    ```json
@@ -158,5 +165,6 @@ running and the serial log remains the diagnostic channel.
   BabyScout clears the stale timer and shows `FAILED`; press again to start
   fresh.
 
-For the full engineering history, API details, tooling quirks and open items,
-see **[HANDOVER.md](HANDOVER.md)**.
+## License
+
+BSD-2-Clause — see [LICENSE](LICENSE).
