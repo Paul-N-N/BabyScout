@@ -26,8 +26,8 @@ Everything in this file matches the deployed code exactly
 Pin names and numbers are from the official [Pico 2 W
 pinout](https://pip-assets.raspberrypi.com/categories/1088-raspberry-pi-pico-2-w/documents/RP-008305-DS-1-pico-2-w-pinout.pdf).
 The original Pico W has the identical header, so this wiring works on either
-board. (The left column reads pin 1→20 top to bottom; the right column pin
-21→40 top to bottom.)
+board. (Rows are physically aligned: with the USB port at the top, the left
+column reads pins 1→20 top to bottom and the right column pins 40→21.)
 
 ```
                         micro-USB 5V (power in)
@@ -35,26 +35,26 @@ board. (The left column reads pin 1→20 top to bottom; the right column pin
   LEFT  │                                    PICO 2 W                         │  RIGHT
   EDGE  │  pin  name    wire to                  pin  name    wire to         │  EDGE
         │─────────────────────────────────────────────────────────────────────│
-        │  1   GP0       (free)                   21   GP16      (free)       │
-        │  2   GP1       (free)                   22   GP17      ─── EC11 A   │
-        │  3   GND       (common)                 23   GND       (common)     │
-        │  4   GP2       ─── SLEEP btn            24   GP18      ─── EC11 B   │
-        │  5   GP3       ─── SOLID DIAPER btn     25   GP19      ─── EC11 C   │
-        │  6   GP4       ─── WET+SOLID btn        26   GP20      (free)       │
-        │  7   GP5       ─── WET DIAPER btn       27   GP21      (free)       │
-        │  8   GND       (common)                 28   GND       (common)     │
-        │  9   GP6       ─── BOTTLE btn           29   GP22      (free)       │
-        │ 10   GP7       ─── LEFT BREAST btn      30   RUN       (do not use) │
-        │ 11   GP8       ─── BREAST FEED btn      31   GP26      (free, ADC0) │
-        │ 12   GP9       ─── RIGHT BREAST btn     32   GP27      (free, ADC1) │
-        │ 13   GND       (common)                 33   GND       (common)     │
-        │ 14   GP10      ─── TUMMY TIME btn       34   GP28      (free, ADC2) │
-        │ 15   GP11      (free)                   35   ADC_VREF  (do not use) │
-        │ 16   GP12      (free)                   36   3V3(OUT)  ─── OLED VCC │
-        │ 17   GP13      (free)                   37   3V3_EN    (do not use) │
-        │ 18   GND       (common)                 38   GND       (common)     │
-        │ 19   GP14      ─── OLED SDA             39   VSYS      (do not use) │
-        │ 20   GP15      ─── OLED SCL             40   VBUS      (do not use) │
+        │  1   GP0       (free)                   40   VBUS      (do not use) │
+        │  2   GP1       (free)                   39   VSYS      (do not use) │
+        │  3   GND       (common)                 38   GND       (common)     │
+        │  4   GP2       ─── SLEEP btn            37   3V3_EN    (do not use) │
+        │  5   GP3       ─── SOLID DIAPER btn     36   3V3(OUT)  ─── OLED VCC │
+        │  6   GP4       ─── WET+SOLID btn        35   ADC_VREF  (do not use) │
+        │  7   GP5       ─── WET DIAPER btn       34   GP28      (free, ADC2) │
+        │  8   GND       (common)                 33   GND       (common)     │
+        │  9   GP6       ─── BOTTLE btn           32   GP27      (free, ADC1) │
+        │ 10   GP7       ─── LEFT BREAST btn      31   GP26      (free, ADC0) │
+        │ 11   GP8       ─── BREAST FEED btn      30   RUN       (do not use) │
+        │ 12   GP9       ─── RIGHT BREAST btn     29   GP22      (free)       │
+        │ 13   GND       (common)                 28   GND       (common)     │
+        │ 14   GP10      ─── TUMMY TIME btn       27   GP21      (free)       │
+        │ 15   GP11      (free)                   26   GP20      (free)       │
+        │ 16   GP12      (free)                   25   GP19      ─── EC11 C   │
+        │ 17   GP13      (free)                   24   GP18      ─── EC11 B   │
+        │ 18   GND       (common)                 23   GND       (common)     │
+        │ 19   GP14      ─── OLED SDA             22   GP17      ─── EC11 A   │
+        │ 20   GP15      ─── OLED SCL             21   GP16      (free)       │
         └─────────────────────────────────────────────────────────────────────┘
 
   Every button's second wire, the EC11 GND and the OLED GND share one GND
