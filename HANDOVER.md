@@ -515,6 +515,49 @@ were proposed only and are NOT implemented.
   `fmt_time`, `iso_to_epoch` (leap year + bad inputs); suite is now
   **35 tests**.
 
+### 4.17 Watchdog attempt — blocked by the firmware, reverted (session 2026-10-31, part 14)
+
+User request: a `machine.WDT` watchdog so a wedged main loop self-heals
+instead of leaving a silent device. Implemented `lib/watchdog.py`
+(`create_wdt()` / `feed()`, graceful no-op when unavailable) + feed calls in
+`wait_for_babybuddy()`, `ensure_wifi()` stage boundaries and the main loop —
+then found on the real device that **this MicroPython build cannot run a
+safe watchdog**. All facts below were measured on COM6, not assumed:
+
+- `machine.WDT` exists but **takes no arguments**: `WDT(60000)`,
+  `WDT(16000)`, ..., `WDT(1000)` all raise `ValueError: WDT(x) doesn't
+  exist`, and `WDT(timeout_ms=...)` raises `TypeError`. It auto-arms on
+  construction with a **fixed ~4-5 s window** (feed at t=20 s, board reset
+  observed between t=24 and t=25 s) and exposes **only `feed()`** — no
+  `.active()`, so it cannot even be disarmed once created.
+- The firing is real: `machine.reset_cause()` returned
+  `machine.WDT_RESET` (3) after the probe that starved it.
+- `machine.Timer` is a **stub**: all 16 timer ids raise
+  `ValueError: Timer doesn't exist`, so a software watchdog with a
+  configurable window is not available.
+- Why the 5 s window is unusable, not just inconvenient: the app's
+  *legitimate* main-thread blocking calls exceed it — `ACTION_TIMEOUT =
+  15 s` (button recordings), the WiFi join attempt (`timeout=10` + up to
+  6 s warm-up, the §4.8/§4.10 cold-boot design), and a scan (~5 s).
+  Nothing can `feed()` while blocked (single threaded), so the WDT would
+  reset the board mid-button-press and mid-WiFi-join. Shortening the
+  timeouts below ~4 s was rejected: it would regress exactly the WiFi
+  join reliability §4.8/§4.10 built, and the scan duration is not even
+  controllable from app code.
+
+Resolution: full revert (code, tests, deploy-script entries, docs) — the
+device runs the pre-watchdog build, byte-verified. Hang detection remains
+the 30 s `Alive: idle` serial heartbeat (§4.6). The only path to a real
+watchdog is a firmware with a configurable WDT or working `machine.Timer`
+(e.g. stock MicroPython for pico_w) — that is a re-verification project
+(CYW43 quirks, `ntptime.timeout`, drivers), not a code change.
+
+Side finds: `machine.reset_cause()` works on this build (constants
+`PWRON_RESET` = 1, `WDT_RESET` = 3) — a one-line boot log of the reset
+cause would be a cheap diagnostic if ever wanted. mpremote quirk
+confirmed: a `run`/`exec` session that ends in a traceback can leave the
+board half-reset on the next connect; a clean `mpremote reset` recovers.
+
 ## 5. Current OLED message table (all lines ≤16 chars)
 
 | Situation | Line 1 | Line 2 | Line 3 (128x64 only) |
@@ -826,6 +869,21 @@ If a stale `python.exe` holds COM6, close it (or kill the process) and retry.
   heartbeat @ 63 s). Avoid display-touching probes mid-session; the
   foot-line rendering is covered by unit tests, and a live `since`/`at`
   screen check needs a real timer (ask first).
+- Session 2026-10-31 (part 14, §4.17): watchdog attempt, reverted.
+  `lib/watchdog.py` (graceful `create_wdt()`/`feed()`) + feed calls in
+  `wait_for_babybuddy`/`ensure_wifi`/main loop, 4 host tests, deploy +
+  byte-verified (10 files) — then device probing found this MicroPython
+  build's `machine.WDT` takes NO arguments (any timeout rejected),
+  auto-arms a fixed ~4-5 s window (measured: feed t=20 s, reset between
+  t=24/t=25 s; `reset_cause() == WDT_RESET`), and exposes only `feed()`;
+  `machine.Timer` is a stub (all 16 ids raise). The 5 s window is shorter
+  than the app's legitimate 15 s API / 10 s WiFi-join / ~5 s scan blocks,
+  so arming it would reset the board mid-button-press. User chose full
+  revert: working tree clean, `make check` → **35 passed**, device
+  redeployed to the pre-watchdog build + stray `:lib/watchdog.py` removed
+  (byte-verified). Device healthy: `Clock: NTP synced` · ready ·
+  baseline · heartbeat; `RESET_CAUSE` read 3 (WDT) only because the last
+  probe's starved WDT had just reset it.
 
 ## 10. Suggested next steps (ordered)
 
@@ -848,7 +906,8 @@ If a stale `python.exe` holds COM6, close it (or kill the process) and retry.
    path added in §4.11.
 4. Optional polish (only if asked): `refresh_timer_state()` tracks only
    `timers[0]` when multiple *different* timers run (documented behaviour,
-   probably fine); a `machine.WDT` watchdog to auto-recover a hung HTTP
-   call; night mode (lower contrast / shorter idle timeout). The
-   volume-save coalescing and the phone-timer elapsed readout formerly
-   listed here are done (§4.15, §4.16).
+   probably fine); night mode (lower contrast / shorter idle timeout).
+   A WDT watchdog was attempted and is **blocked by this firmware**
+   (fixed ~5 s window, stub `machine.Timer`) — needs a firmware upgrade
+   first, see §4.17. The volume-save coalescing and the phone-timer
+   elapsed readout formerly listed here are done (§4.15, §4.16).
