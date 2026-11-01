@@ -14,6 +14,33 @@ This is a fork of [MikeSchapp/BabyScout](https://github.com/MikeSchapp/BabyScout
 project's one-button-per-activity concept, extended with an EC11 encoder row,
 an SSD1306 OLED and the hardened WiFi/timer design documented below.
 
+## Differences from the original
+
+Compared to [MikeSchapp/BabyScout](https://github.com/MikeSchapp/BabyScout)
+(same BabyBuddy integration and `secrets.json` layout):
+
+- **No offline web-server fallback.** When it has no matching network or
+  BabyBuddy setup, the original turns the Pico into a WiFi access point
+  ("BabyScout" / password "BabyBuddy") and serves a web page that configures
+  `secrets.json`. That's removed here — the Pico is a pure client: an
+  unreachable BabyBuddy just means keep retrying, a blinking LED and a
+  `not ready` screen (see *Display and LED states* below).
+- **9 keys instead of 8** — adds Tummy Time; the switches are wired to GND
+  (internal pull-UP, press = LOW) instead of the original's 3V3 (pull-DOWN,
+  press = HIGH).
+- **EC11 rotary encoder** — breast-pump support, which the original had no
+  concept of: turning sets the volume (10–500 ml, auto-saved to flash), the
+  center press starts/stops the pump timer.
+- **SSD1306 OLED status display + live NTP clock** — the original had no
+  display; its only feedback was the onboard LED and the serial console.
+- **Hardened WiFi/timer handling** — CYW43 cold-boot warmup and association
+  retries, stale-timer cleanup, time-boxed NTP sync.
+- **Pico 2 W support** — the original targets the Pico W; either works here.
+- **Enclosure** — the 3D-printed macropad from *Bill of materials* instead of
+  the original's case.
+- **Dev tooling** — byte-verified `make deploy` / `verify` scripts and a
+  larger host-side test suite.
+
 ## Controls
 
 | Input | Action |
