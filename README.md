@@ -72,11 +72,11 @@ differs per machine. On Windows, plug the Pico in and list ports with
 on Linux/macOS it is usually `/dev/ttyACM0` (see *Linux / macOS* below). Pass
 your port with `PORT=...` in the commands.
 
-1. Flash a **MicroPython** build for the Pico W. This app is developed and
-   verified against the custom BabyScout firmware published with the upstream
-   project ([releases](https://github.com/MikeSchapp/BabyScout/releases)) — a
-   feature-limited build (no `machine.Timer`; `machine.WDT` takes no arguments
-   and auto-arms a fixed ~5 s window) that the code is written around.
+1. Flash **MicroPython** for the Pico 2 W from
+   [micropython.org](https://micropython.org/download/RPI_PICO2_W/): hold
+   BOOTSEL while plugging in the USB-C lead, then copy the `.uf2` file onto the
+   `RP2350` drive. The original Pico W works too
+   ([RPI_PICO_W](https://micropython.org/download/RPI_PICO_W/)).
 2. Create `secrets.json` in the repo root (never commit it):
 
    ```json
@@ -160,8 +160,11 @@ time, e.g. `Sat 10/31 9:05P` (A/P = AM/PM; US Pacific with DST by default —
 change the `TIMEZONE` constant in `lib/utils.py` for another zone), refreshed
 once a minute. The Pico has no battery-backed RTC, so it syncs after each boot
 and every 6 hours; the line is blank until the first successful sync and is
-cleared (rather than shown stale) if no sync succeeds for 24 hours. NTP
-queries are time-boxed (3 s) so a dead network can't freeze the buttons.
+cleared (rather than shown stale) if no sync succeeds for 24 hours. A failed
+sync never freezes the buttons — it just leaves the line blank (the query is
+time-boxed to 3 s on the build this app was developed against, via
+`ntptime.timeout`; on stock MicroPython it is bounded by the socket's own
+timeout).
 
 The **bottom line** (the spare 4th line) shows *when*: a running timer shows
 `since 9:41P` (from the API's start time, so phone-started timers count up
