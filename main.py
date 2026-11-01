@@ -241,9 +241,9 @@ def breast_pump_action():
 button_gpio_pins = [2, 3, 4, 5, 6, 7, 8, 9, 10]
 button_actions = [
     partial(BABY_SCOUT.sleep, BABY_SCOUT.children[BABY_SCOUT.child_index]),
-    partial(BABY_SCOUT.wet_diaper, BABY_SCOUT.children[BABY_SCOUT.child_index]),
     partial(BABY_SCOUT.solid_diaper, BABY_SCOUT.children[BABY_SCOUT.child_index]),
     partial(BABY_SCOUT.wet_solid_diaper, BABY_SCOUT.children[BABY_SCOUT.child_index]),
+    partial(BABY_SCOUT.wet_diaper, BABY_SCOUT.children[BABY_SCOUT.child_index]),
     partial(BABY_SCOUT.bottle_feed, BABY_SCOUT.children[BABY_SCOUT.child_index]),
     partial(BABY_SCOUT.left_breast, BABY_SCOUT.children[BABY_SCOUT.child_index]),
     partial(BABY_SCOUT.breast_feed, BABY_SCOUT.children[BABY_SCOUT.child_index]),
@@ -254,7 +254,7 @@ button_actions = [
 
 # Human names in the SAME order as button_actions (used for the OLED feedback).
 button_labels = [
-    "Sleep", "Wet Diaper", "Solid Diaper", "Wet + Solid", "Bottle Feed",
+    "Sleep", "Solid Diaper", "Wet + Solid", "Wet Diaper", "Bottle Feed",
     "Left Breast", "Breast Feed", "Right Breast", "Tummy Time"
 ]
 

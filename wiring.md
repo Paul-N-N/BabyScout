@@ -33,9 +33,9 @@ Everything in this file matches the deployed code exactly
         │  1   GP0    (free/reserved)       21   GP13     (free/reserved)
         │  2   GP1    (free/reserved)       22   GP12     (free/reserved)
         │  3   GP2   ─── SLEEP btn ─────────┐                              │
-        │  4   GP3   ─── WET DIAPER btn ────┤                              │
-        │  5   GP4   ─── SOLID DIAPER btn ──┤                              │
-        │  6   GP5   ─── WET+SOLID btn ─────┤                              │
+        │  4   GP3   ─── SOLID DIAPER btn ──┤                              │
+        │  5   GP4   ─── WET+SOLID btn ─────┤                              │
+        │  6   GP5   ─── WET DIAPER btn ────┤                              │
         │  7   GP6   ─── BOTTLE btn ────────┤                              │
         │  8   GP7   ─── LEFT BREAST btn ───┤                              │
         │  9   GP8   ─── BREAST FEED btn ───┤                              │
@@ -79,9 +79,9 @@ Internal pull-ups are enabled in code (`BUTTON_TO_GROUND = True`), so
 | Switch (label on screen) | GPIO | Pico pin # |
 |---|---|---|
 | Sleep | GP2 | 3 |
-| Wet diaper | GP3 | 4 |
-| Solid diaper | GP4 | 5 |
-| Wet + Solid diaper | GP5 | 6 |
+| Solid diaper | GP3 | 4 |
+| Wet + Solid diaper | GP4 | 5 |
+| Wet diaper | GP5 | 6 |
 | Bottle feed | GP6 | 7 |
 | Left breast | GP7 | 8 |
 | Breast feed | GP8 | 9 |

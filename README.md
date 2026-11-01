@@ -14,7 +14,7 @@ whether it was actually recorded.
 | Input | Action |
 |---|---|
 | GP2 button | Sleep (start/stop timer) |
-| GP3 / GP4 / GP5 | Wet / Solid / Wet + Solid diaper (immediate) |
+| GP3 / GP4 / GP5 | Solid / Wet + Solid / Wet diaper (immediate) |
 | GP6 | Bottle feed (start/stop timer) |
 | GP7 / GP8 / GP9 | Left breast / Breast feed / Right breast (start/stop timer) |
 | GP10 | Tummy time (start/stop timer) |

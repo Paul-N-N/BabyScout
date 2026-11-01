@@ -384,6 +384,20 @@ in the working tree, covered by `make check`, and was deployed + byte-verified
 - A BASE_URL without a trailing slash is normalised, and `secrets.json`
   tokens that already start with `Token ` are not prefixed twice.
 
+### 4.12 Diaper button remap (session 2026-10-31, part 8)
+
+User request: swap the three diaper switches on the physical panel.
+`main.py` `button_actions` / `button_labels` now map:
+
+| GPIO | Old action | New action |
+|---|---|---|
+| GP3 | Wet Diaper | **Solid Diaper** |
+| GP4 | Solid Diaper | **Wet + Solid** |
+| GP5 | Wet + Solid | **Wet Diaper** |
+
+`wiring.md` (diagram + switch table) and `README.md` (controls table) were
+updated to match. `button_timed` is unchanged (all three are immediate).
+
 ## 5. Current OLED message table (all lines ≤16 chars)
 
 | Situation | Line 1 | Line 2 |
