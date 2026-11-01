@@ -14,6 +14,15 @@ class FakeBuffer:
     def show(self):
         self.calls.append(("show",))
 
+    def poweroff(self):
+        self.calls.append(("poweroff",))
+
+    def poweron(self):
+        self.calls.append(("poweron",))
+
+    def contrast(self, value):
+        self.calls.append(("contrast", value))
+
 
 def make_display():
     # Bypass __init__ (which would need real I2C hardware).
@@ -22,6 +31,8 @@ def make_display():
     display.ok = True
     display.height = 64
     display.last = None
+    display.awake = True
+    display.dirty = False
     return display
 
 
@@ -55,4 +66,35 @@ def test_missing_display_is_a_noop():
     display.ok = False
     display.height = 64
     display.last = None
+    display.awake = False
+    display.dirty = False
     display.text("Sleep", "45s")  # must not raise
+    assert display.sleep() is False
+    assert display.wake() is False
+
+
+def test_sleep_powers_off_and_wake_pushes_changes():
+    display = make_display()
+    display.text("Sleep", "45s")
+    assert display.sleep() is True
+    assert ("poweroff",) in display.buf.calls
+
+    # While asleep, text updates the framebuffer but does not touch the panel.
+    before = len(display.buf.calls)
+    display.text("Sleep", "46s")
+    new_calls = display.buf.calls[before:]
+    assert ("show",) not in new_calls
+    assert display.dirty is True
+
+    assert display.wake() is True
+    assert ("poweron",) in display.buf.calls
+    assert ("show",) in display.buf.calls
+    assert display.dirty is False
+
+
+def test_sleep_is_a_noop_when_already_asleep():
+    display = make_display()
+    assert display.sleep() is True
+    assert display.sleep() is False
+    assert display.wake() is True
+    assert display.wake() is False

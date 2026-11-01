@@ -115,6 +115,13 @@ There is no CI; run `make check` before deploying.
 | Timer ended | `<label>` / `ended 45s` | success pattern |
 | Rejected / unreachable | `FAILED` / `<label>` | failure pattern (ends dark) |
 | WiFi down | `WiFi` / `reconnecting...` | blinking while not ready |
+| Idle for 5 minutes (no timer) | panel off | solid on |
+| Any button/encoder input | wakes instantly, then normal feedback | acknowledge blink |
+
+The OLED is powered off after **5 minutes with no button/encoder input and no
+running timer**, to limit panel dimming (the display datasheet warns about
+continuous operation). Any input wakes it; a running timer keeps it on. It
+also runs at ~50% contrast for the same reason.
 
 The display is optional: if it is missing or stops answering, the app keeps
 running and the serial log remains the diagnostic channel.

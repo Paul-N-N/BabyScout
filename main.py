@@ -276,6 +276,11 @@ MIN_HOLD_MS = 150
 # logs that it is alive and waiting. If the loop ever froze, this would stop -
 # which is exactly how you'd spot a real hang from the serial console.
 HEARTBEAT_MS = 30000
+# Power the OLED off after this long with no button/encoder input AND no
+# running timer. The panel datasheet warns that continuous operation dims it
+# after ~1000 h and recommends turning it off when not needed; any input wakes
+# it again instantly. A running timer keeps the screen on so it stays glanceable.
+DISPLAY_OFF_MS = 5 * 60 * 1000
 
 
 # --- Timer awareness (display) ------------------------------------------------
@@ -305,12 +310,23 @@ note_hold_until = 0  # status messages hold the screen until this tick
 _last_refresh_error_log = None  # throttles "timer poll failed" log lines
 
 
+def wake_display():
+    """
+    Power the OLED back on after the idle timeout. Called on any button or
+    encoder input, and before any status message, so a blank screen never
+    hides a result.
+    """
+    if display.wake():
+        log("Display on")
+
+
 def note(title, detail=None):
     """
     Show a status message and hold it for a few seconds, even while a running
     timer would otherwise repaint the screen every second.
     """
     global note_hold_until
+    wake_display()
     display.text(title, detail)
     note_hold_until = time.ticks_ms() + 4000
 
@@ -552,6 +568,7 @@ def button_pressed():
     last_tick_second = -1    # 1 Hz repaint guard for the running-timer readout
     last_timer_poll = time.ticks_ms()
     last_action_ts = 0       # skip the timer poll right after a press
+    last_activity_ts = time.ticks_ms()  # last button/encoder input (display timeout)
 
     while True:
         now = time.ticks_ms()
@@ -559,6 +576,8 @@ def button_pressed():
             down = debounced[index].update()
             if down != last[index]:
                 # An edge happened on this button (pressed or released).
+                last_activity_ts = now
+                wake_display()
                 if down:
                     # A fresh press begins (debounced below).
                     down_since[index] = now
@@ -596,6 +615,8 @@ def button_pressed():
         # --- Rotary encoder: completed detents since the last poll ----------
         enc_steps = enc.poll()
         if enc_steps != 0:
+            last_activity_ts = time.ticks_ms()
+            wake_display()
             # Reversal: on this wiring a positive decode is a counter-clockwise
             # turn, so invert the sign to make CLOCKWISE = increase volume.
             # Apply ALL steps first, then give ONE nudge: led_nudge() sleeps
@@ -623,6 +644,8 @@ def button_pressed():
         # min-hold logic as the baby buttons).
         sw_down = sw_db.update()
         if sw_down != sw_last:
+            last_activity_ts = time.ticks_ms()
+            wake_display()
             if sw_down:
                 sw_down_since = time.ticks_ms()
                 sw_acted = False
@@ -687,6 +710,17 @@ def button_pressed():
                     _wifi_rounds_failed += 1  # next round gets a longer warm-up
             else:
                 refresh_timer_state()
+
+        # --- OLED idle timeout -------------------------------------------------
+        # Datasheet: continuous operation dims the panel after ~1000 h, so turn
+        # it off when it is not needed. Only when idle (no running timer) and no
+        # status message is being held; any button/encoder edge wakes it.
+        if (display.awake
+                and active_timer is None
+                and time.ticks_diff(time.ticks_ms(), note_hold_until) >= 0
+                and time.ticks_diff(time.ticks_ms(), last_activity_ts) >= DISPLAY_OFF_MS):
+            if display.sleep():
+                log("Display off (idle)")
 
         # Heartbeat: after HEARTBEAT_MS with no button activity, prove we're alive
         # and waiting. If the loop ever froze, this line would stop appearing.

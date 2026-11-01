@@ -398,6 +398,27 @@ User request: swap the three diaper switches on the physical panel.
 `wiring.md` (diagram + switch table) and `README.md` (controls table) were
 updated to match. `button_timed` is unchanged (all three are immediate).
 
+### 4.13 OLED lifetime: contrast + idle power-off (session 2026-10-31, part 9)
+
+The display datasheet (0.96" 128x64 SSD1306 module) warns that continuous
+operation dims the panel after **~1000 h** and recommends turning it off when
+not needed. The old build left it powered at the driver default of **maximum
+contrast (0xFF)** 24/7, with a mostly static idle screen.
+
+- `lib/display.py`: `DISPLAY_CONTRAST = 0x7F` (~50%) is applied at init and
+  re-applied on wake. New `Display.sleep()` / `Display.wake()` use the
+  driver's `poweroff()` / `poweron()`; the framebuffer is retained. Text drawn
+  while asleep updates the buffer but skips the I2C `show()`; `wake()` pushes
+  the dirty buffer.
+- `main.py`: `DISPLAY_OFF_MS = 5 * 60 * 1000`. After 5 minutes with no
+  button/encoder input **and no running timer** (and no held status message),
+  the panel is powered off and logs `Display off (idle)`. Any button edge,
+  encoder step or center press wakes it; `note()` also wakes it so a result is
+  never hidden. A running timer keeps the screen on, by user choice.
+- Corrected the `DISPLAY_HEIGHT` comment: this datasheet's 0.96" module is
+  128x64 (8-page), not 128x32.
+- Tests: display sleep/wake/buffering added; suite is now **25 tests**.
+
 ## 5. Current OLED message table (all lines ≤16 chars)
 
 | Situation | Line 1 | Line 2 |
@@ -423,6 +444,9 @@ updated to match. `button_timed` is unchanged (all three are immediate).
 
 Labels: `Sleep`, `Wet Diaper`, `Solid Diaper`, `Wet + Solid`, `Bottle Feed`,
 `Left Breast`, `Breast Feed`, `Right Breast`, `Tummy Time`, `Breast Pump`.
+
+The panel is powered off after 5 minutes with no input and no running timer
+(§4.13); any input wakes it. This is intentional, not a fault.
 
 ## 6. Environment & tooling quirks (READ before driving the device)
 
@@ -480,7 +504,8 @@ Labels: `Sleep`, `Wet Diaper`, `Solid Diaper`, `Wet + Solid`, `Bottle Feed`,
   **index 0 = Sleep (GP2)**; EC11 center push = Breast Pump (not a button
   key). `button_timed[i]` says whether a 4xx should drop timer tracking.
 - `MIN_HOLD_MS = 150` · `HEARTBEAT_MS = 30000` (idle log marker — the only
-  hang indicator left, see §4.6)
+  hang indicator left, see §4.6) · `DISPLAY_OFF_MS = 300000` (OLED idle
+  power-off, §4.13)
 - `TIMER_POLL_MS = 20000` · `TIMER_NAMES` (`"feedings": "Feeding"` is
   generic — the API can't tell which feeding is running)
 - `active_timer` / `note_hold_until` / `_last_refresh_error_log` globals
@@ -519,10 +544,12 @@ Labels: `Sleep`, `Wet Diaper`, `Solid Diaper`, `Wet + Solid`, `Bottle Feed`,
   (closes the response in `finally`, copies auth headers, normalises the
   base URL in `Scout.__init__`).
 
-**lib/display.py** — `DISPLAY_WIDTH/HEIGHT` (128/64) · `find_ssd1306()`
-(scans 0x3C then 0x3D) · `Display.text()` (16-char cap, height-aware
-y-positions, identical-redraw cache). A missing/broken display is a no-op by
-design — it can never stop the app working.
+**lib/display.py** — `DISPLAY_WIDTH/HEIGHT` (128/64) ·
+`DISPLAY_CONTRAST = 0x7F` · `find_ssd1306()` (scans 0x3C then 0x3D) ·
+`Display.text()` (16-char cap, height-aware y-positions, identical-redraw
+cache) · `Display.sleep()` / `wake()` (`poweroff`/`poweron`, dirty-buffer
+push, §4.13). A missing/broken display is a no-op by design — it can never
+stop the app working.
 
 **lib/utils.py** — `log(msg)` (elapsed-since-boot prefix, serial only) ·
 `fmt_duration(ms)` (compact `45s` / `7m 12s` / `1h 02m 03s`) ·

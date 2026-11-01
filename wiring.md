@@ -153,6 +153,8 @@ The module has internal pull-ups + regulator: no external parts needed.
    `Recorded / <label>` (diapers) or `<label> / started` (timed actions).
    A failure shows `FAILED / <label>`.
 5. **Reboot** → the pump volume is still there.
+6. **Leave it idle for 5 minutes** (no timer running) → the screen powers
+   off; press any button or turn the knob to wake it instantly.
 
 Host-side tests and deployment (from the repo root):
 

@@ -20,8 +20,12 @@ from lib.utils import log
 DISPLAY_SDA_PIN = 14
 DISPLAY_SCL_PIN = 15
 DISPLAY_WIDTH = 128
-DISPLAY_HEIGHT = 64  # 64 = 8-row (1.3") module; change to 32 for a 0.96" 4-row module
+DISPLAY_HEIGHT = 64  # 128x64 (8-page) module; use 32 for a 128x32 module
 DISPLAY_ADDRS = (0x3C, 0x3D)  # the two standard SSD1306 I2C addresses
+# The datasheet warns that continuous operation dims the panel after ~1000 h
+# and recommends turning it off when not needed. Max contrast (0xFF, the
+# driver default) is the worst case, so run at ~50% while the screen is on.
+DISPLAY_CONTRAST = 0x7F
 
 
 class Display:
@@ -34,6 +38,8 @@ class Display:
         self.buf = None
         self.ok = False
         self.last = None  # last (title, detail) drawn - skips identical redraws
+        self.awake = False  # panel powered on?
+        self.dirty = False  # framebuffer changed while the panel was off
         try:
             from lib.ssd1306 import SSD1306_I2C
             i2c = None
@@ -60,6 +66,12 @@ class Display:
             self.buf = SSD1306_I2C(DISPLAY_WIDTH, DISPLAY_HEIGHT, i2c, addr)
             self.height = DISPLAY_HEIGHT
             self.ok = True
+            self.awake = True
+            try:
+                self.buf.contrast(DISPLAY_CONTRAST)
+            except Exception:
+                # Contrast is a nicety; never let it disable the display.
+                pass
             log("Display: SSD1306 found at " + hex(addr))
         except Exception as e:
             self.buf = None
@@ -95,7 +107,13 @@ class Display:
                 self.buf.text(t, 0, 0, 1)
                 if d:
                     self.buf.text(d, 0, 8, 1)
-            self.buf.show()
+            if self.awake:
+                self.buf.show()
+                self.dirty = False
+            else:
+                # Panel is powered off: keep the framebuffer current but skip
+                # the I2C transfer. wake() pushes it when the screen comes back.
+                self.dirty = True
             self.last = (t, d)
         except Exception:
             # Display stopped answering (I2C timeout, loose wire, ...): stop
@@ -103,6 +121,54 @@ class Display:
             self.ok = False
             self.buf = None
             self.last = None
+            self.awake = False
+            self.dirty = False
+
+    def sleep(self):
+        """
+        Power the panel off (RAM is retained), per the datasheet's advice to
+        turn it off when not needed. Returns True only if this call did it.
+        """
+        if not self.ok or self.buf is None or not self.awake:
+            return False
+        try:
+            self.buf.poweroff()
+            self.awake = False
+            self.dirty = False
+            return True
+        except Exception:
+            self.ok = False
+            self.buf = None
+            self.last = None
+            self.awake = False
+            self.dirty = False
+            return False
+
+    def wake(self):
+        """
+        Power the panel back on and push any framebuffer changes made while it
+        was off. Returns True only if this call did it.
+        """
+        if not self.ok or self.buf is None or self.awake:
+            return False
+        try:
+            self.buf.poweron()
+            try:
+                self.buf.contrast(DISPLAY_CONTRAST)
+            except Exception:
+                pass
+            if self.dirty:
+                self.buf.show()
+                self.dirty = False
+            self.awake = True
+            return True
+        except Exception:
+            self.ok = False
+            self.buf = None
+            self.last = None
+            self.awake = False
+            self.dirty = False
+            return False
 
 
 display = Display()
