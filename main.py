@@ -91,12 +91,9 @@ def ensure_wifi(rescan=False):
         if not _wifi_ok_reported:
             log("WiFi OK " + str(pico_connection.wlan.ifconfig()))
             _wifi_ok_reported = True
-        ip = pico_connection.wlan.ifconfig()[0]
-        display.ip = ip
-        display.text("WiFi", ip)
+        display.text("WiFi", pico_connection.wlan.ifconfig()[0])
         return True
     _wifi_ok_reported = False
-    display.ip = None  # no usable address until the link comes back
     display.text("WiFi", "scanning...")
     # Reuse the boot scan; re-scan when asked (link dropped), when the cache is
     # empty, or after a failed round (the AP may have appeared since).
@@ -123,9 +120,7 @@ def ensure_wifi(rescan=False):
             # connect_to_access_point already printed "WLAN Connected" + the IP.
             _wifi_ok_reported = True
             _wifi_rounds_failed = 0
-            ip = pico_connection.wlan.ifconfig()[0]
-            display.ip = ip
-            display.text("WiFi", ip)
+            display.text("WiFi", pico_connection.wlan.ifconfig()[0])
             return True
     display.text("WiFi", "retry shortly")
     return None
@@ -710,7 +705,6 @@ def button_pressed():
             last_timer_poll = time.ticks_ms()
             if not pico_connection.wlan.isconnected():
                 log("WiFi dropped - reconnecting...")
-                display.ip = None
                 display.text("WiFi", "reconnecting...")
                 if not ensure_wifi(rescan=True):
                     _wifi_rounds_failed += 1  # next round gets a longer warm-up

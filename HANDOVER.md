@@ -419,20 +419,6 @@ contrast (0xFF)** 24/7, with a mostly static idle screen.
   128x64 (8-page), not 128x32.
 - Tests: display sleep/wake/buffering added; suite is now **25 tests**.
 
-### 4.14 OLED IP header (session 2026-10-31, part 10)
-
-User request: show the device's IP address at the top of the display.
-
-- `Display` gains an `ip` attribute, set by `ensure_wifi()` after a successful
-  join and cleared when the link is down. `text()` renders it at **y=0** as
-  `IP <addr>` when it fits, otherwise the bare address (never truncating the
-  address itself). Title/detail stay at y=20/36 on the 128x64 panel; the
-  128x32 fallback shifts them down one line while the header is present.
-- The identical-redraw cache now keys on `(header, title, detail)`, so an IP
-  change repaints the screen.
-- Tests: header placement, long-IP fallback and IP-change redraw added; suite
-  is now **28 tests**.
-
 ## 5. Current OLED message table (all lines ≤16 chars)
 
 | Situation | Line 1 | Line 2 |
@@ -455,10 +441,6 @@ User request: show the device's IP address at the top of the display.
 | WiFi joined (also while waiting for BabyBuddy) | `WiFi` | `192.168.1.175` |
 | Waiting, no WiFi yet | `Waiting...` | `no WiFi yet` |
 | Waiting, WiFi up (BabyBuddy down) | `Waiting...` | `BabyBuddy...` / error text |
-
-Once WiFi is joined, every screen also shows the IP address on a top line
-(`IP 192.168.1.175`); it is blank before the first join and while the link is
-down (§4.14).
 
 Labels: `Sleep`, `Wet Diaper`, `Solid Diaper`, `Wet + Solid`, `Bottle Feed`,
 `Left Breast`, `Breast Feed`, `Right Breast`, `Tummy Time`, `Breast Pump`.
@@ -564,10 +546,10 @@ The panel is powered off after 5 minutes with no input and no running timer
 
 **lib/display.py** — `DISPLAY_WIDTH/HEIGHT` (128/64) ·
 `DISPLAY_CONTRAST = 0x7F` · `find_ssd1306()` (scans 0x3C then 0x3D) ·
-`Display.text()` (16-char cap, height-aware y-positions, optional `Display.ip`
-header at the top, identical-redraw cache) · `Display.sleep()` / `wake()`
-(`poweroff`/`poweron`, dirty-buffer push, §4.13). A missing/broken display is
-a no-op by design — it can never stop the app working.
+`Display.text()` (16-char cap, height-aware y-positions, identical-redraw
+cache) · `Display.sleep()` / `wake()` (`poweroff`/`poweron`, dirty-buffer
+push, §4.13). A missing/broken display is a no-op by design — it can never
+stop the app working.
 
 **lib/utils.py** — `log(msg)` (elapsed-since-boot prefix, serial only) ·
 `fmt_duration(ms)` (compact `45s` / `7m 12s` / `1h 02m 03s`) ·
@@ -684,16 +666,6 @@ If a stale `python.exe` holds COM6, close it (or kill the process) and retry.
   on the first attempt (no retries). After the test, a read-only probe showed
   `ACTIVE_TIMERS []`, and `make verify PORT=COM6` reported **MATCH** for all
   9 files — the device is in sync with the working tree.
-- Session 2026-10-31 (part 9, §4.13): OLED idle power-off verified with a
-  360 s serial capture — `Display off (idle)` at **331.1 s** (exactly 300 s
-  after ready at 31.0 s), loop still alive afterwards; a knob turn at
-  **467.6 s** produced `Display on` + `Pump volume: 120 ml (saved)`.
-  `make check` → **25 passed**, deploy **MATCH** for all 9 files.
-- Session 2026-10-31 (part 10, §4.14): IP header added; `make check` →
-  **28 passed**, `git diff --check` clean, deploy **MATCH** for all 9 files.
-  Boot log: `WLAN Connected` (`192.168.1.175`) · `Connected to BabyBuddy -
-  ready` @ 31.3 s · baseline all 0. Screen content itself is user-visible
-  only; the layout is covered by the display tests.
 
 ## 10. Suggested next steps (ordered)
 

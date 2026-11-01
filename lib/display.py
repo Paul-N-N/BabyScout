@@ -37,8 +37,7 @@ class Display:
     def __init__(self):
         self.buf = None
         self.ok = False
-        self.ip = None  # IPv4 address shown as a header line once joined
-        self.last = None  # last (header, title, detail) drawn - skips redraws
+        self.last = None  # last (title, detail) drawn - skips identical redraws
         self.awake = False  # panel powered on?
         self.dirty = False  # framebuffer changed while the panel was off
         try:
@@ -91,18 +90,9 @@ class Display:
             # line holds exactly 16 characters. Cap every line to the width so
             # a long string can never run off the panel.
             cap = DISPLAY_WIDTH // 8
-            # Top line: the IP address, so the device is findable without a
-            # serial console. Prefix it when it fits; otherwise show the bare
-            # address rather than truncating it.
-            h = ""
-            if self.ip:
-                h = "IP " + self.ip
-                if len(h) > cap:
-                    h = self.ip
-                h = h[:cap]
             t = (title or "")[:cap]
             d = (detail or "")[:cap]
-            if (h, t, d) == self.last:
+            if (t, d) == self.last:
                 # Nothing changed: skip the ~1 KB I2C transfer (the encoder
                 # path redraws on every poll, so this matters).
                 return
@@ -110,20 +100,13 @@ class Display:
             if self.height >= 64:
                 # 8-row panel (128x64): scale 1 (16 chars/line), centred.
                 # (Scale 2 would only fit 8 chars per line.)
-                if h:
-                    self.buf.text(h, 0, 0, 1)
                 self.buf.text(t, 0, 20, 1)
                 if d:
                     self.buf.text(d, 0, 36, 1)
             else:
-                # 4-row panel: header at the top, then title/detail.
-                y = 0
-                if h:
-                    self.buf.text(h, 0, 0, 1)
-                    y = 8
-                self.buf.text(t, 0, y, 1)
+                self.buf.text(t, 0, 0, 1)
                 if d:
-                    self.buf.text(d, 0, y + 8, 1)
+                    self.buf.text(d, 0, 8, 1)
             if self.awake:
                 self.buf.show()
                 self.dirty = False
@@ -131,7 +114,7 @@ class Display:
                 # Panel is powered off: keep the framebuffer current but skip
                 # the I2C transfer. wake() pushes it when the screen comes back.
                 self.dirty = True
-            self.last = (h, t, d)
+            self.last = (t, d)
         except Exception:
             # Display stopped answering (I2C timeout, loose wire, ...): stop
             # trying so the app keeps running, same as if none was fitted.
