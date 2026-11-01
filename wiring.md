@@ -16,7 +16,7 @@ Everything in this file matches the deployed code exactly
 | Part | Pins | Notes |
 |---|---|---|
 | 9 keyboard switches (momentary) | 2 each | electrically identical to tactile buttons |
-| EC11 rotary encoder with center push button | 5 (A, B, C, GND, +V) | 3–4 wires used |
+| EC11 rotary encoder with center push button | 4 (A, B, C, GND) | 4 wires; the +V pin is left unconnected |
 | SSD1306 OLED 0.96" I2C module | 4 (GND, VCC, SCL, SDA) | **I2C version, not SPI** |
 | Pico 2 W | — | powered via micro-USB (5 V) |
 | Jumper wires | — | ~25 wires |
@@ -91,7 +91,8 @@ Internal pull-ups are enabled in code (`BUTTON_TO_GROUND = True`), so
 
 ## 2) EC11 rotary encoder — the breast pump
 
-Open-drain channels + internal pull-ups: **no external resistors needed**.
+Open-drain channels + internal pull-ups: **no external resistors needed**,
+and the +V pin is not used (leave it unconnected).
 
 | EC11 pin | Function | GPIO | Pico pin # |
 |---|---|---|---|
@@ -99,7 +100,6 @@ Open-drain channels + internal pull-ups: **no external resistors needed**.
 | B | channel B (turn = volume) | GP18 | 16 |
 | C | **center push = BREAST PUMP action** | GP19 | 17 |
 | GND | common | GND | 11 or 38 |
-| +V (if fitted) | supply | 3V3 | 13 (optional) |
 
 - Turn = set pump volume, ±5 ml per detent, clamped 10–500 ml
 - Volume **auto-saves** ~0.8 s after you stop turning (one flash write per
