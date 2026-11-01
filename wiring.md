@@ -23,51 +23,42 @@ Everything in this file matches the deployed code exactly
 
 ## Master diagram
 
-```
-                       micro-USB 5V (power in)
-        ┌─────────────────────────────────────────────────────────┐
-        │                         PICO 2 W                        │
-  LEFT  │                                                             RIGHT
-  EDGE  │   pin  GP     wire to             pin  GP       wire to    EDGE
-        │─────────────────────────────────────────────────────────────────────
-        │  1   GP0    (free/reserved)       21   GP13     (free/reserved)
-        │  2   GP1    (free/reserved)       22   GP12     (free/reserved)
-        │  3   GP2   ─── SLEEP btn ─────────┐                              │
-        │  4   GP3   ─── SOLID DIAPER btn ──┤                              │
-        │  5   GP4   ─── WET+SOLID btn ─────┤                              │
-        │  6   GP5   ─── WET DIAPER btn ────┤                              │
-        │  7   GP6   ─── BOTTLE btn ────────┤                              │
-        │  8   GP7   ─── LEFT BREAST btn ───┤                              │
-        │  9   GP8   ─── BREAST FEED btn ───┤                              │
-        │ 10   GP9   ─── RIGHT BREAST btn ──┤                              │
-        │ 11   GND ─── ALL BUTTON COMMONS ──┼──────────────────────────────┤
-        │ 12   VSYS  (do not use)           │                              │
-        │ 13   3V3 ─── OLED VCC ────────────┤                              │
-        │ 14   GP16   (free/reserved)       │                              │
-        │ 15   GP17  ─── EC11 channel A ────┤                              │
-        │ 16   GP18  ─── EC11 channel B ────┤                              │
-        │ 17   GP19  ─── EC11 center sw ────┤   (center = BREAST PUMP)    │
-        │ 18   GP20   (free/reserved)       23   GP11     (free/reserved)  │
-        │ 19   GP21   (free/reserved)       24   GP10  ─── TUMMY TIME btn ─┤
-        │ 20   GP22   (free/reserved)       25   GP15  ─── OLED SCL ───────┤
-        │                                    26   GP14  ─── OLED SDA ──────┤
-        │                                    27   3V3    (spare)           │
-        │                                    28   5V     (do not use)      │
-        │                                    29   VIN    (do not use)      │
-        │                                    30   ADC    (do not use)      │
-        │                                    31   GP23   CYW43 (reserved)  │
-        │                                    32   GP24   CYW43 (reserved)  │
-        │                                    33   GP25   CYW43 (reserved)  │
-        │                                    34   GP26   CYW43 (reserved)  │
-        │                                    35   GP27   CYW43 (reserved)  │
-        │                                    36   GP28   CYW43 (reserved)  │
-        │                                    37   GP29   CYW43 (reserved)  │
-        │                                    38   GND ─── OLED GND ────────┤
-        │                                    39   VSYS   (do not use)      │
-        │                                    40   3V3    (spare)           │
-        └─────────────────────────────────────────────────────────────────┘
+Pin names and numbers are from the official [Pico 2 W
+pinout](https://pip-assets.raspberrypi.com/categories/1088-raspberry-pi-pico-2-w/documents/RP-008305-DS-1-pico-2-w-pinout.pdf).
+The original Pico W has the identical header, so this wiring works on either
+board. (The left column reads pin 1→20 top to bottom; the right column pin
+21→40 top to bottom.)
 
-  All button second wires + EC11 GND + OLED GND  ──►  one GND rail (pins 11 / 38)
+```
+                        micro-USB 5V (power in)
+        ┌─────────────────────────────────────────────────────────────────────┐
+  LEFT  │                                    PICO 2 W                         │  RIGHT
+  EDGE  │  pin  name    wire to                  pin  name    wire to         │  EDGE
+        │─────────────────────────────────────────────────────────────────────│
+        │  1   GP0       (free)                   21   GP16      (free)       │
+        │  2   GP1       (free)                   22   GP17      ─── EC11 A   │
+        │  3   GND       (common)                 23   GND       (common)     │
+        │  4   GP2       ─── SLEEP btn            24   GP18      ─── EC11 B   │
+        │  5   GP3       ─── SOLID DIAPER btn     25   GP19      ─── EC11 C   │
+        │  6   GP4       ─── WET+SOLID btn        26   GP20      (free)       │
+        │  7   GP5       ─── WET DIAPER btn       27   GP21      (free)       │
+        │  8   GND       (common)                 28   GND       (common)     │
+        │  9   GP6       ─── BOTTLE btn           29   GP22      (free)       │
+        │ 10   GP7       ─── LEFT BREAST btn      30   RUN       (do not use) │
+        │ 11   GP8       ─── BREAST FEED btn      31   GP26      (free, ADC0) │
+        │ 12   GP9       ─── RIGHT BREAST btn     32   GP27      (free, ADC1) │
+        │ 13   GND       (common)                 33   GND       (common)     │
+        │ 14   GP10      ─── TUMMY TIME btn       34   GP28      (free, ADC2) │
+        │ 15   GP11      (free)                   35   ADC_VREF  (do not use) │
+        │ 16   GP12      (free)                   36   3V3(OUT)  ─── OLED VCC │
+        │ 17   GP13      (free)                   37   3V3_EN    (do not use) │
+        │ 18   GND       (common)                 38   GND       (common)     │
+        │ 19   GP14      ─── OLED SDA             39   VSYS      (do not use) │
+        │ 20   GP15      ─── OLED SCL             40   VBUS      (do not use) │
+        └─────────────────────────────────────────────────────────────────────┘
+
+  Every button's second wire, the EC11 GND and the OLED GND share one GND
+  rail - solder them to any GND pin (3 / 8 / 13 / 18 / 23 / 28 / 33 / 38).
 ```
 
 ## 1) The 9 keyboard switches
@@ -78,16 +69,16 @@ Internal pull-ups are enabled in code (`BUTTON_TO_GROUND = True`), so
 
 | Switch (label on screen) | GPIO | Pico pin # |
 |---|---|---|
-| Sleep | GP2 | 3 |
-| Solid diaper | GP3 | 4 |
-| Wet + Solid diaper | GP4 | 5 |
-| Wet diaper | GP5 | 6 |
-| Bottle feed | GP6 | 7 |
-| Left breast | GP7 | 8 |
-| Breast feed | GP8 | 9 |
-| Right breast | GP9 | 10 |
-| Tummy time | GP10 | 24 |
-| **Common (all switches)** | **GND** | **11 or 38** |
+| Sleep | GP2 | 4 |
+| Solid diaper | GP3 | 5 |
+| Wet + Solid diaper | GP4 | 6 |
+| Wet diaper | GP5 | 7 |
+| Bottle feed | GP6 | 9 |
+| Left breast | GP7 | 10 |
+| Breast feed | GP8 | 11 |
+| Right breast | GP9 | 12 |
+| Tummy time | GP10 | 14 |
+| **Common (all switches)** | **GND** | **any GND pin (e.g. 13 or 38)** |
 
 ## 2) EC11 rotary encoder — the breast pump
 
@@ -96,10 +87,10 @@ and the +V pin is not used (leave it unconnected).
 
 | EC11 pin | Function | GPIO | Pico pin # |
 |---|---|---|---|
-| A | channel A (turn = volume) | GP17 | 15 |
-| B | channel B (turn = volume) | GP18 | 16 |
-| C | **center push = BREAST PUMP action** | GP19 | 17 |
-| GND | common | GND | 11 or 38 |
+| A | channel A (turn = volume) | GP17 | 22 |
+| B | channel B (turn = volume) | GP18 | 24 |
+| C | **center push = BREAST PUMP action** | GP19 | 25 |
+| GND | common | GND | any GND pin (e.g. 23 or 38) |
 
 - Turn = set pump volume, ±5 ml per detent, clamped 10–500 ml
 - Volume **auto-saves** ~0.8 s after you stop turning (one flash write per
@@ -113,30 +104,39 @@ and the +V pin is not used (leave it unconnected).
 
 | OLED pin | Function | GPIO | Pico pin # |
 |---|---|---|---|
-| GND | ground | GND | 11 or 38 |
-| VCC | 3.3 V power | 3V3 | 13 |
-| SCL | I2C clock | **GP15** | 25 |
-| SDA | I2C data | **GP14** | 26 |
+| GND | ground | GND | any GND pin (e.g. 38) |
+| VCC | 3.3 V power | 3V3(OUT) | 36 |
+| SCL | I2C clock | **GP15** | 20 |
+| SDA | I2C data | **GP14** | 19 |
 
-**Build quirk (important):** this MicroPython build only accepts fixed
-I2C1 pin *pairs* — `(2,3) (10,11) (14,15) (18,19) (22,23)`. The common
-"GP15/GP16" default is NOT a valid pair here, so the display MUST sit on
-GP14 (SDA) / GP15 (SCL). Address 0x3C is auto-detected (0x3D also tried).
-The module has internal pull-ups + regulator: no external parts needed.
+**Pin choice:** GP14 (SDA) / GP15 (SCL) are the Pico's standard I2C1 pair —
+valid on stock MicroPython, and also on the feature-limited build this app
+was developed against, where the I2C1 pin *pairs* are a fixed set
+(`(2,3) (10,11) (14,15) (18,19) (22,23)` in which the common "GP15/GP16"
+default is NOT one — so the display must stay on GP14/GP15 either way).
+Address 0x3C is auto-detected (0x3D also tried). The module has internal
+pull-ups + regulator: no external parts needed.
 
 ## 4) Power
 
-- Pico powered from micro-USB (5 V wall charger or hub)
-- 3V3 pin (13/27/40) supplies the OLED (~20–30 mA) — well within budget
+- Pico powered from micro-USB (5 V wall charger or hub) — VBUS, pin 40
+- 3V3(OUT) pin (36) supplies the OLED (~20–30 mA) — well within budget
 - Switches & encoder are pure signal (no supply needed)
-- Do NOT connect VCC to the 5V/VIN pins, and do not back-power the 3V3 pin
+- Do NOT connect VCC to VBUS (40), and do not back-power the 3V3(OUT) pin;
+  leave 3V3_EN (37) unconnected
 
 ## 5) Reserved / do-not-touch pins
 
-- **GP23–GP29** — CYW43 WiFi radio (internal). Never wire anything here.
-- **VSYS / ADC** — internal measurement pins, leave alone.
-- **Free for future use:** GP0, GP1, GP11, GP12, GP13, GP16, GP20–GP22.
-- The status LED is the **onboard** CYW43 LED (GP25) — no external LED.
+- **GP23–GP25, GP29** — CYW43 WiFi radio (internal; not on the header).
+  Never wire anything here.
+- **VBUS (40), VSYS (39), 3V3_EN (37), ADC_VREF (35), RUN (30)** — system
+  pins, leave alone.
+- **Free for future use:** GP0, GP1, GP11, GP12, GP13, GP16, GP20, GP21,
+  GP22, and GP26/GP27/GP28 (these are also ADC0/1/2).
+- The status LED is the **onboard** LED of the CYW43 radio itself (its
+  WL_GPIO0 pin — MicroPython exposes it as `Pin("LED")` / `Pin("WL_GPIO0")`).
+  It is not a header pin, so it can't clash with any of the wiring above —
+  no external LED.
 
 ## 6) Quick sanity checks after wiring
 

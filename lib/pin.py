@@ -4,9 +4,9 @@ import time
 
 # --- Persistent status LED -------------------------------------------------
 # A single, shared LED pin for the whole program (one Pin object, not a new one
-# per call, so the "solid on" state stays stable). The LED is on GP25, which the
-# CYW43 radio also uses, so flashes are kept slow (>= ~0.25 s per half-cycle) to
-# avoid disturbing the radio.
+# per call, so the "solid on" state stays stable). The LED is the CYW43 radio's
+# own status LED (its WL_GPIO0 / EXT_GPIO0 line, not a header pin), so flashes
+# are kept slow (>= ~0.25 s per half-cycle) to avoid disturbing the radio.
 #
 #   Solid ON   -> connected to WiFi AND BabyBuddy, fully operational (buttons live).
 #   Flashing   -> working but not ready: no WiFi, can't reach BabyBuddy, no children.
@@ -43,7 +43,7 @@ def led_signal_success():
     Ends LIT, which is what separates it from a failure (which ends dark).
     Caregiver model: lit at the end = it worked.
     Half-cycles are kept >= ~0.2 s to avoid disturbing the CYW43 radio, which
-    shares the GP25 LED line.
+    shares its WL_GPIO0 LED line.
     """
     for _ in range(2):
         _status_led.off()
