@@ -66,6 +66,12 @@ scripts/                deploy + byte-verify helpers
 
 ## Setup
 
+**Your port:** the commands below use `COM6` as an example serial port; yours
+differs per machine. On Windows, plug the Pico in and list ports with
+`python.exe -c "import serial.tools.list_ports as lp; [print(p.device) for p in lp.comports()]"`;
+on Linux/macOS it is usually `/dev/ttyACM0` (see *Linux / macOS* below). Pass
+your port with `PORT=...` in the commands.
+
 1. Flash a **MicroPython** build for the Pico W. This app is developed and
    verified against the custom BabyScout firmware published with the upstream
    project ([releases](https://github.com/MikeSchapp/BabyScout/releases)) — a
@@ -171,8 +177,8 @@ running and the serial log remains the diagnostic channel.
 
 ## Troubleshooting
 
-- **`failed to access COM6`** — another program (usually a stale `python.exe`)
-  owns the port. Close it and retry. Check the port exists with:
+- **`failed to access <port>`** — another program (usually a stale
+  `python.exe`) owns the port. Close it and retry. Check the port exists with:
   `python.exe -c "import serial.tools.list_ports as lp; print(lp.comports())"`.
 - **Nothing on the OLED** — check I2C wiring: this build requires SDA=GP14 and
   SCL=GP15 (see [wiring.md](wiring.md) §3). The app still works without it.
