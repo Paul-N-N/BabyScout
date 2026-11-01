@@ -154,6 +154,15 @@ class Display:
             # them together with the new header (and honours the sleep state).
             self.text(self.last[1], self.last[2], self.last[3])
 
+    def asleep(self):
+        """
+        True only when a FITTED panel is currently powered off (the idle
+        timeout state). False when no display is present or one has failed:
+        there is nothing to wake, so input must act normally instead of being
+        consumed as a wake.
+        """
+        return self.ok and not self.awake
+
     def sleep(self):
         """
         Power the panel off (RAM is retained), per the datasheet's advice to

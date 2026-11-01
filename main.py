@@ -379,10 +379,12 @@ MIN_HOLD_MS = 150
 # logs that it is alive and waiting. If the loop ever froze, this would stop -
 # which is exactly how you'd spot a real hang from the serial console.
 HEARTBEAT_MS = 30000
-# Power the OLED off after this long with no button/encoder input AND no
-# running timer. The panel datasheet warns that continuous operation dims it
-# after ~1000 h and recommends turning it off when not needed; any input wakes
-# it again instantly. A running timer keeps the screen on so it stays glanceable.
+# Power the OLED off after this long with no button/encoder input - running
+# timers included (the phone and the solid LED already show one is going).
+# The panel datasheet warns that continuous operation dims it after ~1000 h
+# and recommends turning it off when not needed; any input wakes it again
+# instantly. A press while the panel is off only wakes it - it is consumed,
+# not acted on - so a "is it still on?" tap can never start a timer.
 DISPLAY_OFF_MS = 5 * 60 * 1000
 
 
@@ -738,19 +740,29 @@ def button_pressed():
             if down != last[index]:
                 # An edge happened on this button (pressed or released).
                 last_activity_ts = now
+                asleep = display.asleep()
                 wake_display()
-                if down:
-                    # A fresh press begins (debounced below).
-                    down_since[index] = now
-                    acted[index] = False
+                if down and asleep:
+                    # The panel was off: this press only wakes it and is
+                    # CONSUMED - no action. down_since stays None, so the fire
+                    # guard below can never fire from it; the release resets
+                    # the state anyway. The screen lighting up is the
+                    # feedback; a second deliberate press acts.
+                    last[index] = down
+                    log("btn " + button_labels[index] + " down (wake only, no action)")
                 else:
-                    # Released - ready for the next press.
-                    down_since[index] = None
-                    acted[index] = False
-                last[index] = down
-                # Edge log: the diagnostic trail for a "press did nothing"
-                # report (§3.2) - a fired press always logs here first.
-                log("btn " + button_labels[index] + (" down" if down else " up"))
+                    if down:
+                        # A fresh press begins (debounced below).
+                        down_since[index] = now
+                        acted[index] = False
+                    else:
+                        # Released - ready for the next press.
+                        down_since[index] = None
+                        acted[index] = False
+                    last[index] = down
+                    # Edge log: the diagnostic trail for a "press did nothing"
+                    # report (§3.2) - a fired press always logs here first.
+                    log("btn " + button_labels[index] + (" down" if down else " up"))
 
             # Fire on a deliberate press, exactly once per press. Only while the
             # button is still held and MIN_HOLD_MS has elapsed - so a quick tap
@@ -811,15 +823,24 @@ def button_pressed():
         sw_down = sw_db.update()
         if sw_down != sw_last:
             last_activity_ts = time.ticks_ms()
+            asleep = display.asleep()
             wake_display()
-            if sw_down:
-                sw_down_since = time.ticks_ms()
-                sw_acted = False
+            if sw_down and asleep:
+                # Panel was off: the center push only wakes it and is
+                # CONSUMED - no action (same rule as the baby buttons).
+                # sw_down_since stays None, so the fire guard below can never
+                # fire from it; the release resets the state anyway.
+                sw_last = sw_down
+                log("enc sw down (wake only, no action)")
             else:
-                sw_down_since = None
-                sw_acted = False
-            sw_last = sw_down
-            log("enc sw " + ("down" if sw_down else "up"))
+                if sw_down:
+                    sw_down_since = time.ticks_ms()
+                    sw_acted = False
+                else:
+                    sw_down_since = None
+                    sw_acted = False
+                sw_last = sw_down
+                log("enc sw " + ("down" if sw_down else "up"))
         if (sw_down and sw_down_since is not None and not sw_acted
                 and time.ticks_diff(time.ticks_ms(), sw_down_since) >= MIN_HOLD_MS):
             sw_acted = True
@@ -840,12 +861,14 @@ def button_pressed():
                 log("enc sw " + ("down" if sw_current else "up") + " (resync)")
 
         # --- Display: live readout for a running timer (1 Hz) ----------------
-        # While a timer is running, keep the screen on its elapsed time. The
+        # While a timer is running, keep its elapsed time on the screen. The
         # 4th line shows "since HH:MM" whenever the start time is known - Pico
         # timers store their start tick, phone timers carry the API's "start".
         # Only when neither is known (clock never synced + phone timer) do we
         # fall back to the bare "from the app". Status notes hold the screen
-        # first (note_hold_until).
+        # first (note_hold_until). While the panel is off after the idle
+        # timeout, text() still refreshes the framebuffer, so a wake shows the
+        # live elapsed time immediately.
         if (active_timer is not None
                 and time.ticks_diff(time.ticks_ms(), note_hold_until) >= 0):
             since = active_timer.get("since")
@@ -908,10 +931,11 @@ def button_pressed():
 
         # --- OLED idle timeout -------------------------------------------------
         # Datasheet: continuous operation dims the panel after ~1000 h, so turn
-        # it off when it is not needed. Only when idle (no running timer) and no
-        # status message is being held; any button/encoder edge wakes it.
+        # it off when it is not needed: after DISPLAY_OFF_MS with no button/
+        # encoder input, running timers included. The only carve-out is a held
+        # status message (note_hold_until); any input edge wakes it, and a
+        # press while it is off only wakes it - it does not act.
         if (display.awake
-                and active_timer is None
                 and time.ticks_diff(time.ticks_ms(), note_hold_until) >= 0
                 and time.ticks_diff(time.ticks_ms(), last_activity_ts) >= DISPLAY_OFF_MS):
             if display.sleep():

@@ -165,3 +165,25 @@ def test_sleep_is_a_noop_when_already_asleep():
     assert display.sleep() is False
     assert display.wake() is True
     assert display.wake() is False
+
+
+def test_asleep_only_when_fitted_and_powered_off():
+    # No display fitted: never "asleep" - there is nothing to wake, so input
+    # must act normally instead of being consumed as a wake.
+    display = Display.__new__(Display)
+    display.buf = None
+    display.ok = False
+    display.height = 64
+    display.header = None
+    display.last = None
+    display.awake = False
+    display.dirty = False
+    assert display.asleep() is False
+
+    # Fitted and on: not asleep. Idle timeout powers it off: asleep. Wake: on.
+    display = make_display()
+    assert display.asleep() is False
+    assert display.sleep() is True
+    assert display.asleep() is True
+    assert display.wake() is True
+    assert display.asleep() is False

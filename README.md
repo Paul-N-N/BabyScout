@@ -185,13 +185,18 @@ There is no CI; run `make check` before deploying.
 | Rejected / unreachable | `FAILED` / `<label>` | failure pattern (ends dark) |
 | Home (after a result) | `<last event>` / `Pump <vol> ml` / `at 9:04P` | solid on |
 | WiFi down | `WiFi` / `reconnecting...` | blinking while not ready |
-| Idle for 5 minutes (no timer) | panel off | solid on |
-| Any button/encoder input | wakes instantly, then normal feedback | acknowledge blink |
+| Idle for 5 minutes | panel off (even with a timer running) | solid on |
+| First press while panel off | wakes the panel only - press consumed, no action | solid on |
+| Any button/encoder input (panel on) | wakes instantly, then normal feedback | acknowledge blink |
 
-The OLED is powered off after **5 minutes with no button/encoder input and no
-running timer**, to limit panel dimming (the display datasheet warns about
-continuous operation). Any input wakes it; a running timer keeps it on. It
-also runs at ~50% contrast for the same reason.
+The OLED is powered off after **5 minutes with no button/encoder input** (a
+running timer does not keep it on), to limit panel dimming (the display
+datasheet warns about continuous operation). Any input wakes it instantly, but
+the first press after it has gone off only wakes the panel and is consumed -
+it does **not** fire that button's action - so a "is it still on?" tap can
+never start or stop a timer by surprise; press again to act. Turning the knob
+while it is off still changes the pump volume (rotation is not a button
+action). It also runs at ~50% contrast for the same reason.
 
 Once NTP sync succeeds, the **top line shows the local clock** in 12-hour
 time, e.g. `Sat 10/31 9:05P` (A/P = AM/PM; US Pacific with DST by default —
