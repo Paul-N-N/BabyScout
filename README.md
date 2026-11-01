@@ -18,7 +18,7 @@ whether it was actually recorded.
 | GP6 | Bottle feed (start/stop timer) |
 | GP7 / GP8 / GP9 | Left breast / Breast feed / Right breast (start/stop timer) |
 | GP10 | Tummy time (start/stop timer) |
-| EC11 turn | Pump volume, ±5 ml per detent (10–500 ml, auto-saved) |
+| EC11 turn | Pump volume, ±5 ml per detent (10–500 ml, saved ~2 s after you stop turning) |
 | EC11 center press | Breast pump (start/stop timer) |
 
 Timed actions toggle: the first press starts a BabyBuddy timer, the second
@@ -108,12 +108,13 @@ There is no CI; run `make check` before deploying.
 | Situation | OLED | LED |
 |---|---|---|
 | Booting | `BabyScout` / `starting up...` | off, then blinking while not ready |
-| Ready | `BabyScout ready` / `press a button` | solid on |
+| Ready | `BabyScout ready` / `Pump <vol> ml` | solid on |
 | Press fired | `<label>` / `recording...` | quick acknowledge blink |
 | Recorded | `Recorded` / `<label>` | success pattern |
 | Timer running | `<label>` / `45s` (live) | solid on |
 | Timer ended | `<label>` / `ended 45s` | success pattern |
 | Rejected / unreachable | `FAILED` / `<label>` | failure pattern (ends dark) |
+| Home (after a result) | `<last event>` / `Pump <vol> ml` | solid on |
 | WiFi down | `WiFi` / `reconnecting...` | blinking while not ready |
 | Idle for 5 minutes (no timer) | panel off | solid on |
 | Any button/encoder input | wakes instantly, then normal feedback | acknowledge blink |
@@ -123,10 +124,17 @@ running timer**, to limit panel dimming (the display datasheet warns about
 continuous operation). Any input wakes it; a running timer keeps it on. It
 also runs at ~50% contrast for the same reason.
 
-Once NTP sync succeeds, the **top line shows the local clock**, e.g.
-`Sat Oct 31 21:05` (US Pacific, DST-aware), refreshed once a minute. The Pico
-has no battery-backed RTC, so it syncs after each boot and every 6 hours; the
-line is blank until the first successful sync.
+Once NTP sync succeeds, the **top line shows the local clock** in 12-hour
+time, e.g. `Sat 10/31 9:05P` (A/P = AM/PM; US Pacific with DST by default —
+change the `TIMEZONE` constant in `lib/utils.py` for another zone), refreshed
+once a minute. The Pico has no battery-backed RTC, so it syncs after each boot
+and every 6 hours; the line is blank until the first successful sync and is
+cleared (rather than shown stale) if no sync succeeds for 24 hours. NTP
+queries are time-boxed (3 s) so a dead network can't freeze the buttons.
+
+The pump volume is written to flash only when it actually changes, about
+2 s after the knob stops turning (a slow multi-detent turn costs one write),
+using a temp-file + rename so a power loss can't corrupt `pump_volume.json`.
 
 The display is optional: if it is missing or stops answering, the app keeps
 running and the serial log remains the diagnostic channel.

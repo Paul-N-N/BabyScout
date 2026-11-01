@@ -40,8 +40,11 @@ def fmt_duration(ms):
 
 
 _WEEKDAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
-_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun",
-           "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+# Local time zone for the OLED clock:
+#   "US/Pacific" -> DST-aware US Pacific (the default)
+#   int          -> fixed offset in minutes east of UTC, e.g. -300 for UTC-5
+TIMEZONE = "US/Pacific"
 
 
 def _pacific_offset_minutes(utc):
@@ -70,17 +73,31 @@ def _pacific_offset_minutes(utc):
     return -8 * 60
 
 
+def _local_offset_minutes(utc):
+    """Offset from UTC for TIMEZONE at a UTC time tuple, in minutes."""
+    if TIMEZONE == "US/Pacific":
+        return _pacific_offset_minutes(utc)
+    if isinstance(TIMEZONE, int):
+        return TIMEZONE
+    return 0
+
+
 def fmt_clock(epoch_seconds):
     """
-    Format a UTC epoch as US Pacific local time for the OLED top line:
-      "Sat Oct 31 21:05"  (exactly 16 chars)
+    Format a UTC epoch as local 12-hour time for the OLED top line:
+      "Sat 10/31 9:05P"   (15-16 chars; A/P = AM/PM)
+    The weekday is kept, so a full "AM"/"PM" cannot fit the 16-char line.
     """
     utc = time.gmtime(epoch_seconds)
-    offset = _pacific_offset_minutes(utc) * 60
+    offset = _local_offset_minutes(utc) * 60
     local = time.gmtime(epoch_seconds + offset)
-    return "%s %s %02d %02d:%02d" % (
-        _WEEKDAYS[local[6]], _MONTHS[local[1] - 1],
-        local[2], local[3], local[4],
+    hour = local[3]
+    suffix = "A" if hour < 12 else "P"
+    hour12 = hour % 12
+    if hour12 == 0:
+        hour12 = 12
+    return "%s %02d/%02d %d:%02d%s" % (
+        _WEEKDAYS[local[6]], local[1], local[2], hour12, local[4], suffix,
     )
 
 

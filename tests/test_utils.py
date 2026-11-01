@@ -14,21 +14,32 @@ def test_fmt_duration_compact_and_bounded():
     assert utils.fmt_duration(-5) == "0s"
 
 
-def test_fmt_clock_pacific_dst_and_line_length():
+def test_fmt_clock_pacific_dst_12_hour_and_line_length():
     def epoch(*utc):
         return calendar.timegm(utc + (0, 0, 0, 0))
 
     # DST still active (before 09:00 UTC on the first Sunday in November).
-    assert utils.fmt_clock(epoch(2026, 11, 1, 4, 5)) == "Sat Oct 31 21:05"
+    assert utils.fmt_clock(epoch(2026, 11, 1, 4, 5)) == "Sat 10/31 9:05P"
     # DST ended at 09:00 UTC: local time is now PST.
-    assert utils.fmt_clock(epoch(2026, 11, 1, 10, 5)) == "Sun Nov 01 02:05"
+    assert utils.fmt_clock(epoch(2026, 11, 1, 10, 5)) == "Sun 11/01 2:05A"
     # DST starts at 10:00 UTC on the second Sunday in March.
-    assert utils.fmt_clock(epoch(2026, 3, 8, 9, 59)) == "Sun Mar 08 01:59"
-    assert utils.fmt_clock(epoch(2026, 3, 8, 10, 0)) == "Sun Mar 08 03:00"
-    # Standard time in January.
-    assert utils.fmt_clock(epoch(2026, 1, 15, 20, 0)) == "Thu Jan 15 12:00"
-    # Every clock string must fit the OLED's 16-char line exactly.
-    assert len(utils.fmt_clock(epoch(2026, 11, 1, 4, 5))) == 16
+    assert utils.fmt_clock(epoch(2026, 3, 8, 9, 59)) == "Sun 03/08 1:59A"
+    assert utils.fmt_clock(epoch(2026, 3, 8, 10, 0)) == "Sun 03/08 3:00A"
+    # Standard time in January; noon and midnight use 12, never 0.
+    assert utils.fmt_clock(epoch(2026, 1, 15, 20, 0)) == "Thu 01/15 12:00P"
+    assert utils.fmt_clock(epoch(2026, 1, 15, 8, 0)) == "Thu 01/15 12:00A"
+    # Two-digit hours still fit the OLED's 16-char line.
+    assert utils.fmt_clock(epoch(2026, 1, 16, 6, 5)) == "Thu 01/15 10:05P"
+    # Every clock string must fit the OLED's 16-char line.
+    for utc in ((2026, 11, 1, 4, 5), (2026, 1, 16, 6, 5),
+                (2026, 3, 8, 10, 0)):
+        assert len(utils.fmt_clock(epoch(*utc))) <= 16
+
+
+def test_fmt_clock_accepts_a_fixed_offset(monkeypatch):
+    monkeypatch.setattr(utils, "TIMEZONE", -5 * 60)
+    epoch = calendar.timegm((2026, 1, 15, 20, 0, 0, 0, 0))
+    assert utils.fmt_clock(epoch) == "Thu 01/15 3:00P"
 
 
 def test_auth_variables_valid():

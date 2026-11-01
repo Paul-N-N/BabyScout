@@ -74,13 +74,21 @@ _wifi_ok_reported = False
 # associate. Resets to 0 the moment WiFi comes up.
 _wifi_rounds_failed = 0
 
-# Clock: NTP gives UTC; lib.utils.fmt_clock converts it to US Pacific with DST.
-# The Pico has no battery-backed RTC, so it resyncs after boot and every 6 h
-# (or every 5 min while it has never had a successful sync).
+# Clock: NTP gives UTC; lib.utils.fmt_clock converts it to the configured local
+# zone (US Pacific with DST by default). The Pico has no battery-backed RTC, so
+# it resyncs after boot and every 6 h (or every 5 min while it has never had a
+# successful sync). If no sync succeeds for 24 h the line is cleared rather than
+# showing a stale time as if it were current.
 CLOCK_SYNC_MS = 6 * 60 * 60 * 1000
 CLOCK_RETRY_MS = 5 * 60 * 1000
+CLOCK_STALE_MS = 24 * 60 * 60 * 1000
+CLOCK_ERROR_LOG_MS = 30 * 60 * 1000
+NTP_TIMEOUT_S = 3  # bounds ntptime.settime() so a dead network cannot hang the loop
 last_clock_attempt = None
+last_clock_ok = None
 clock_synced = False
+_last_clock_error_log = None
+last_event = None  # last recorded/ended activity, shown on the home screen
 
 
 def ensure_wifi(rescan=False):
@@ -147,19 +155,108 @@ def clock_due():
 def sync_clock():
     """
     Set the RTC from NTP and refresh the OLED clock line. Never raises: a
-    failed sync just leaves the previous time (or no clock) in place.
+    failed sync just leaves the previous time (or no clock) in place. The
+    query is bounded by ntptime.timeout so a dead network cannot freeze the
+    button loop.
     """
-    global clock_synced, last_clock_attempt
+    global clock_synced, last_clock_attempt, last_clock_ok
+    global _last_clock_error_log
     last_clock_attempt = time.ticks_ms()
     try:
+        ntptime.timeout = NTP_TIMEOUT_S
         ntptime.settime()
     except Exception as e:
-        log("Clock: NTP sync failed (" + str(e) + ")")
+        now = time.ticks_ms()
+        # Throttle: a device with no NTP route would otherwise log every retry.
+        if (_last_clock_error_log is None
+                or time.ticks_diff(now, _last_clock_error_log) >= CLOCK_ERROR_LOG_MS):
+            _last_clock_error_log = now
+            log("Clock: NTP sync failed (" + str(e) + ")")
+        if not clock_synced:
+            display.set_header("")  # stay blank until the first success
         return False
     clock_synced = True
+    last_clock_ok = time.ticks_ms()
+    _last_clock_error_log = None
     log("Clock: NTP synced")
     display.set_header(fmt_clock(int(time.time())))
     return True
+
+
+PUMP_MIN_ML = 10
+PUMP_MAX_ML = 500
+PUMP_STEP_ML = 5
+PUMP_VOL_FILE = "pump_volume.json"
+# Save once the knob has been still this long (ms). Longer than the old
+# 800 ms so a slow multi-detent turn produces ONE write, not one per step.
+PUMP_SAVE_DELAY_MS = 2000
+
+
+def clamp_pump_volume(v):
+    return max(PUMP_MIN_ML, min(PUMP_MAX_ML, int(v)))
+
+
+def load_pump_volume(default=100):
+    try:
+        with open(PUMP_VOL_FILE) as f:
+            return clamp_pump_volume(ujson.load(f).get("pump_volume", default))
+    except Exception:
+        return clamp_pump_volume(default)
+
+
+last_saved_volume = None  # value already on flash; the last one is never rewritten
+
+
+def save_pump_volume(v):
+    """
+    Write the volume to flash atomically (temp file + rename) so a power
+    loss mid-write cannot corrupt pump_volume.json. Returns True when
+    saved. (The unchanged-value check lives in the caller.)
+    """
+    global last_saved_volume
+    v = clamp_pump_volume(v)
+    tmp = PUMP_VOL_FILE + ".tmp"
+    try:
+        with open(tmp, "w") as f:
+            f.write(ujson.dumps({"pump_volume": v}))
+        try:
+            os.rename(tmp, PUMP_VOL_FILE)
+        except Exception:
+            # Some filesystems refuse to rename over an existing file.
+            try:
+                os.remove(PUMP_VOL_FILE)
+            except Exception:
+                pass
+            os.rename(tmp, PUMP_VOL_FILE)
+        last_saved_volume = v
+        return True
+    except Exception:
+        try:
+            os.remove(tmp)
+        except Exception:
+            pass
+        return False
+
+
+def pump_volume_step(delta):
+    global pump_volume
+    pump_volume = clamp_pump_volume(pump_volume + delta * PUMP_STEP_ML)
+
+
+pump_volume = load_pump_volume()
+last_saved_volume = pump_volume
+log("Pump volume: " + str(pump_volume) + " ml (knob = adjust, auto-saves; center press = breast pump)")
+
+
+def home_screen():
+    """
+    The idle screen: the last recorded/ended event (or a ready message) plus
+    the current pump volume, so the knob's setting is visible without
+    touching it. Called at boot, and again whenever a status note expires
+    with no running timer.
+    """
+    detail = "Pump " + str(pump_volume) + " ml"
+    display.text(last_event or "BabyScout ready", detail)
 
 
 def wait_for_babybuddy():
@@ -203,7 +300,7 @@ def wait_for_babybuddy():
             time.sleep(0.5)
         else:
             log("Connected to BabyBuddy - ready")
-            display.text("BabyScout ready", "press a button")
+            home_screen()
             return baby_buddy
 
 
@@ -223,46 +320,9 @@ ENCODER_B_PIN = 18
 ENCODER_SW_PIN = 19
 enc_a, enc_b, enc_sw = create_encoder(ENCODER_A_PIN, ENCODER_B_PIN, ENCODER_SW_PIN)
 
-PUMP_MIN_ML = 10
-PUMP_MAX_ML = 500
-PUMP_STEP_ML = 5
-PUMP_VOL_FILE = "pump_volume.json"
-
 # Polling quadrature decoder (lib/encoder.py: 2-sample bounce stability,
 # one detent per full A/B cycle). poll() returns signed detents per call.
 enc = Encoder(enc_a, enc_b)
-
-
-def clamp_pump_volume(v):
-    return max(PUMP_MIN_ML, min(PUMP_MAX_ML, int(v)))
-
-
-def load_pump_volume(default=100):
-    try:
-        with open(PUMP_VOL_FILE) as f:
-            return clamp_pump_volume(ujson.load(f).get("pump_volume", default))
-    except Exception:
-        return clamp_pump_volume(default)
-
-
-def save_pump_volume(v):
-    try:
-        with open(PUMP_VOL_FILE, "w") as f:
-            f.write(ujson.dumps({"pump_volume": clamp_pump_volume(v)}))
-        return True
-    except Exception:
-        return False
-
-
-def pump_volume_step(delta):
-    global pump_volume
-    pump_volume = clamp_pump_volume(pump_volume + delta * PUMP_STEP_ML)
-
-
-
-
-pump_volume = load_pump_volume()
-log("Pump volume: " + str(pump_volume) + " ml (knob = adjust, auto-saves; center press = breast pump)")
 
 
 def breast_pump_action():
@@ -332,6 +392,9 @@ DISPLAY_OFF_MS = 5 * 60 * 1000
 # (None for immediate ones), and we poll BabyBuddy's active timers every
 # TIMER_POLL_MS to catch timers started or ended elsewhere.
 TIMER_POLL_MS = 20000
+# While no timer is running, poll less often: the device is mostly idle then,
+# and a timer started on a phone only needs a minute-scale latency to appear.
+TIMER_POLL_IDLE_MS = 60000
 TIMER_NAMES = {
     "sleep": "Sleep",
     "tummy-times": "Tummy Time",
@@ -358,15 +421,23 @@ def wake_display():
         log("Display on")
 
 
-def note(title, detail=None):
+def note(title, detail=None, remember=False):
     """
     Show a status message and hold it for a few seconds, even while a running
     timer would otherwise repaint the screen every second.
+
+    remember: also store the line as last_event so the home screen can show
+        what just happened after the note expires (results only - transient
+        "recording..." / "reconnecting..." lines do not).
     """
     global note_hold_until
+    global last_event
     wake_display()
     display.text(title, detail)
     note_hold_until = time.ticks_ms() + 4000
+    if remember:
+        text = title if not detail else title + " " + detail
+        last_event = text[:DISPLAY_WIDTH // 8]
 
 
 def _ended_detail(elapsed):
@@ -404,15 +475,15 @@ def note_timer_result(result, start_ms=None):
             "start_ms": start_ms if start_ms is not None else time.ticks_ms(),
             "timer": result.get("timer"),
         }
-        note(label, "started")
+        note(label, "started", remember=True)
     else:
         ended = active_timer
         active_timer = None
         if ended and ended["label"] == label and ended["start_ms"] is not None:
             elapsed = time.ticks_diff(time.ticks_ms(), ended["start_ms"])
-            note(label, _ended_detail(elapsed))
+            note(label, _ended_detail(elapsed), remember=True)
         else:
-            note(label, "ended")
+            note(label, "ended", remember=True)
 
 
 def refresh_timer_state():
@@ -433,9 +504,10 @@ def refresh_timer_state():
                 active_timer = None
                 if ended["start_ms"] is not None:
                     note(ended["label"], _ended_detail(
-                        time.ticks_diff(time.ticks_ms(), ended["start_ms"])))
+                        time.ticks_diff(time.ticks_ms(), ended["start_ms"])),
+                        remember=True)
                 else:
-                    note(ended["label"], "ended")
+                    note(ended["label"], "ended", remember=True)
             return
         t = timers[0]
         if not isinstance(t, dict):
@@ -516,7 +588,7 @@ def _handle_action(action, label, timed=False, press_ts=None):
         if isinstance(result, dict) and "started" in result:
             note_timer_result(result, start_ms=press_ts)
         else:
-            note("Recorded", label)
+            note("Recorded", label, remember=True)
         led_signal_success()
     except Exception as e:
         code = getattr(e, "code", None)
@@ -525,7 +597,7 @@ def _handle_action(action, label, timed=False, press_ts=None):
             log("NOT recorded - fix it in BabyBuddy, then press again.")
             if timed:
                 drop_timer_tracking()
-            note("FAILED", label)
+            note("FAILED", label, remember=True)
             led_signal_failure()
             return
         log("Action failed (" + str(e) + ") - checking connection...")
@@ -545,11 +617,11 @@ def _handle_action(action, label, timed=False, press_ts=None):
             if isinstance(retry_result, dict) and "started" in retry_result:
                 note_timer_result(retry_result, start_ms=press_ts)
             else:
-                note("Recorded", label)
+                note("Recorded", label, remember=True)
             led_signal_success()
         else:
             log("NOT recorded - please log this in BabyBuddy manually.")
-            note("FAILED", label)
+            note("FAILED", label, remember=True)
             led_signal_failure()
 
 
@@ -561,6 +633,8 @@ def _handle_action(action, label, timed=False, press_ts=None):
 # pressing". A quick tap is still rejected via MIN_HOLD_MS.
 def button_pressed():
     global _wifi_rounds_failed
+    global clock_synced
+    global note_hold_until
     # Baseline each button on its ACTUAL level at startup, not an assumed low.
     # A button that is already held / reading high the instant we start - e.g. a
     # finger still on it from just before a Ctrl+C + re-run, or a loose contact -
@@ -604,18 +678,33 @@ def button_pressed():
     sw_down_since = None
     sw_acted = False
     last_tick_second = -1    # 1 Hz repaint guard for the running-timer readout
-    last_clock_text = None   # 1 min repaint guard for the clock header
+    last_clock_text = None   # last header string drawn
+    last_clock_minute = None  # 1-minute recomputation guard for the clock
     last_timer_poll = time.ticks_ms()
     last_action_ts = 0       # skip the timer poll right after a press
     last_activity_ts = time.ticks_ms()  # last button/encoder input (display timeout)
 
     while True:
         now = time.ticks_ms()
+        # Clock header: recomputed once per minute (not every loop pass), and
+        # cleared entirely once the last successful sync is 24 h old - the Pico
+        # has no battery-backed RTC, so an old time must not look current.
         if clock_synced:
-            stamp = fmt_clock(int(time.time()))
-            if stamp != last_clock_text:
-                last_clock_text = stamp
-                display.set_header(stamp)
+            if (last_clock_ok is not None
+                    and time.ticks_diff(now, last_clock_ok) >= CLOCK_STALE_MS):
+                clock_synced = False
+                last_clock_text = None
+                last_clock_minute = None
+                display.set_header("")
+                log("Clock: stale (no NTP for 24h) - top line cleared")
+            else:
+                minute = int(time.time()) // 60
+                if minute != last_clock_minute:
+                    last_clock_minute = minute
+                    stamp = fmt_clock(minute * 60)
+                    if stamp != last_clock_text:
+                        last_clock_text = stamp
+                        display.set_header(stamp)
         for index in range(len(buttons)):
             down = debounced[index].update()
             if down != last[index]:
@@ -674,15 +763,20 @@ def button_pressed():
             led_nudge()  # quick blip: "knob registered"
             note("Pump Volume", str(pump_volume) + " ml")
 
-        # Once the knob stops moving, save the selected volume (one flash write
-        # per adjustment, not per detent) and log it a single time.
-        if vol_log_pending and time.ticks_diff(time.ticks_ms(), last_step_ts) >= 800:
+        # Once the knob has been still long enough, save the selected volume.
+        # Only when the value actually changed (so a turn-and-reverse back to
+        # the saved value writes nothing), and only after PUMP_SAVE_DELAY_MS -
+        # a slow multi-detent turn therefore costs ONE flash write total.
+        if (vol_log_pending
+                and time.ticks_diff(time.ticks_ms(), last_step_ts) >= PUMP_SAVE_DELAY_MS):
             vol_log_pending = False
-            if save_pump_volume(pump_volume):
+            if pump_volume == last_saved_volume:
+                pass  # back to the saved value: nothing to write
+            elif save_pump_volume(pump_volume):
                 log("Pump volume: " + str(pump_volume) + " ml (saved)")
-                note("Volume saved", str(pump_volume) + " ml")
             else:
                 log("Pump volume: " + str(pump_volume) + " ml (could not save to flash)")
+                note("Volume", "not saved")  # on-screen warning (log has the detail)
 
         # Center push button: fire the Breast Pump action (same edge-detect +
         # min-hold logic as the baby buttons).
@@ -732,8 +826,19 @@ def button_pressed():
                 last_tick_second = -2
                 display.text(active_timer["label"], "from the app")
 
-        # --- Housekeeping every 20 s (skipped for 5 s after a press, so it
-        # can't clobber an in-flight action or its result message) ----------
+        # --- Home screen: a status note has expired and nothing is running ----
+        # Instead of freezing on the last note for up to the 5-minute idle
+        # timeout, fall back to the idle screen (last event + pump volume).
+        # (While a timer runs, the 1 Hz readout above owns the screen.)
+        if (active_timer is None
+                and note_hold_until != 0
+                and time.ticks_diff(time.ticks_ms(), note_hold_until) >= 0):
+            note_hold_until = 0
+            home_screen()
+
+        # --- Housekeeping every 20 s (60 s while no timer runs; skipped for
+        # 5 s after a press, so it can't clobber an in-flight action or its
+        # result message) ------------------------------------------------------
         # First: notice a DROPPED WiFi. After boot nothing else watches the
         # radio - without this, a router reboot leaves the "ready" LED + a
         # stale screen, and the next press blocks ~15 s on the API timeout
@@ -744,7 +849,11 @@ def button_pressed():
         # escalating across rounds while it stays down).
         # Then, only when the link is up: one small GET /timers so timers
         # started or ended on a phone still show on the display.
-        if (time.ticks_diff(time.ticks_ms(), last_timer_poll) >= TIMER_POLL_MS
+        # While a timer runs, poll every TIMER_POLL_MS; with none running,
+        # every TIMER_POLL_IDLE_MS (a phone-started timer only needs
+        # minute-scale latency to show up, and it saves battery).
+        poll_ms = TIMER_POLL_MS if active_timer is not None else TIMER_POLL_IDLE_MS
+        if (time.ticks_diff(time.ticks_ms(), last_timer_poll) >= poll_ms
                 and time.ticks_diff(time.ticks_ms(), last_action_ts) >= 5000):
             last_timer_poll = time.ticks_ms()
             if not pico_connection.wlan.isconnected():
@@ -776,9 +885,12 @@ def button_pressed():
 
         # Pace the idle poll (no button pressed) so we don't spin at 100% CPU /
         # drain battery; ~100 Hz is far more than enough for button debounce.
-        # While the knob is moving, poll faster (~500 Hz) so a fast flick does
-        # not outrun the quadrature decoder.
-        time.sleep(0.002 if vol_log_pending else 0.01)
+        # While the knob is actively moving (last 300 ms), poll faster (~500 Hz)
+        # so a fast flick does not outrun the quadrature decoder; after it
+        # stops, relax back to 100 Hz for the (up to 2 s) save window.
+        knob_moving = (vol_log_pending
+                       and time.ticks_diff(time.ticks_ms(), last_step_ts) < 300)
+        time.sleep(0.002 if knob_moving else 0.01)
 
 
 # Begin button checking loop

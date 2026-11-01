@@ -440,11 +440,53 @@ User request: show the date and time as `Sat Oct 31 HH:MM` at the top.
 - Tests: header placement/repaint and Pacific DST formatting added; suite is
   now **28 tests**.
 
+### 4.15 Reliability + UX polish (session 2026-10-31, part 12)
+
+User request: implement the top 3 suggestions, all five quick wins, and
+switch the clock to 12-hour time.
+
+- **Pump volume flash writes** (`main.py`): save delay is now
+  `PUMP_SAVE_DELAY_MS = 2 s` (was 800 ms), and the volume is written **only
+  when it differs from `last_saved_volume`** (turn-then-reverse to the saved
+  value writes nothing). `save_pump_volume()` is atomic: temp file
+  `pump_volume.json.tmp` + `os.rename` (with a remove+rename fallback for
+  filesystems that refuse overwrite), so a power loss mid-write cannot
+  corrupt the file. A failed save now shows `Volume / not saved` on the
+  screen (previously serial-only). Fast 500 Hz polling now only lasts while
+  the knob is actively moving (last 300 ms), not for the whole save window.
+- **Honest clock** (`main.py`): `sync_clock()` sets `ntptime.timeout = 3`
+  (verified present on this MicroPython build) so a dead network cannot
+  block the button loop, and NTP failure logs are throttled to once per
+  30 min. `last_clock_ok` tracks the last success; after **24 h** without a
+  successful sync the header is cleared (`Clock: stale ...` log line) and
+  retries resume at the 5 min cadence.
+- **Home screen** (`main.py`): new `home_screen()` shows `<last event>` /
+  `Pump <vol> ml`. It is the boot screen (replaces `press a button`, so the
+  knob's setting is visible immediately) and is re-shown whenever a status
+  note expires with no running timer — previously the last note (e.g.
+  `Recorded / Sleep`) stayed on the panel until the 5-minute idle timeout.
+  `note(..., remember=True)` captures results into the module-level
+  `last_event` (truncated to 16 chars); transient lines
+  (`recording...`, `from the app`, `Volume saved` → now gone on success)
+  do not.
+- **12-hour clock** (`lib/utils.py`): `fmt_clock()` now returns
+  `Sat 10/31 9:05P` (15-16 chars, A/P = AM/PM — a full `AM`/`PM` cannot fit
+  the 16-char line alongside the weekday). `TIMEZONE` is a constant:
+  `"US/Pacific"` (default, DST-aware) or an int = fixed offset in minutes
+  east of UTC.
+- **Quick wins**: timer polling is `TIMER_POLL_IDLE_MS = 60 s` when no
+  timer runs (20 s while one does); the clock string is recomputed only
+  when the minute changes (was every loop pass); the timezone is the
+  `TIMEZONE` constant above.
+- Tests: clock format/DST/12-hour edges (midnight & noon → 12:xx) and the
+  fixed-offset `TIMEZONE` path; suite is now **29 tests**.
+
 ## 5. Current OLED message table (all lines ≤16 chars)
 
 | Situation | Line 1 | Line 2 |
 |---|---|---|
-| Idle | `BabyScout ready` | `press a button` |
+| Idle (home) | `BabyScout ready` | `Pump <vol> ml` |
+| Home (after a result) | `<last event>` (≤16) | `Pump <vol> ml` |
 | Boot | `BabyScout` | `starting up...` |
 | Press fired (before the API answers) | `<label>` | `recording...` |
 | Timer started (Pico) | `<label>` | `started` |
@@ -456,8 +498,8 @@ User request: show the date and time as `Sat Oct 31 HH:MM` at the top.
 | Immediate action OK | `Recorded` | `<label>` |
 | 4xx rejected | `FAILED` | `<label>` |
 | Network retry | `Retrying...` | `<label>` |
-| Encoder | `Pump Volume` | `100 ml` |
-| Encoder saved | `Volume saved` | `100 ml` |
+| Encoder turning | `Pump Volume` | `100 ml` |
+| Encoder save failed | `Volume` | `not saved` |
 | WiFi joining | `WiFi` | `scanning...` / `no APs - waiting` / `trying <SSID9>` / `retry shortly` |
 | WiFi joined (also while waiting for BabyBuddy) | `WiFi` | `192.168.1.175` |
 | Waiting, no WiFi yet | `Waiting...` | `no WiFi yet` |
@@ -467,11 +509,14 @@ Labels: `Sleep`, `Wet Diaper`, `Solid Diaper`, `Wet + Solid`, `Bottle Feed`,
 `Left Breast`, `Breast Feed`, `Right Breast`, `Tummy Time`, `Breast Pump`.
 
 Once NTP sync succeeds, every screen also shows the local clock on the top
-line (`Sat Oct 31 21:05`, US Pacific with DST, updated once a minute); it is
-blank until the first sync (§4.14).
+line (`Sat 10/31 9:05P` — 12-hour, A/P = AM/PM, US Pacific with DST by
+default, updated once a minute); it is blank until the first sync and
+cleared if no sync succeeds for 24 h (§4.14, §4.15).
 
 The panel is powered off after 5 minutes with no input and no running timer
-(§4.13); any input wakes it. This is intentional, not a fault.
+(§4.13); any input wakes it. This is intentional, not a fault. When no timer
+runs and a status note has expired, the screen returns to the home screen
+(`<last event>` / `Pump <vol> ml`) rather than freezing on the note (§4.15).
 
 ## 6. Environment & tooling quirks (READ before driving the device)
 
@@ -523,23 +568,31 @@ The panel is powered off after 5 minutes with no input and no running timer
   (per-stage OLED progress, escalating warm-up, never `active(False)` —
   §4.8; reuses the boot scan unless `rescan` is set) · `wait_for_babybuddy()`
   · `BABY_SCOUT = wait_for_babybuddy()`
-- Pump volume block (load/save/step, `clamp_pump_volume`,
-  `breast_pump_action` = center press, volume 0)
+- Pump volume block (defined before `wait_for_babybuddy` so the boot screen
+  can show it: `clamp/load/save_pump_volume`, `pump_volume_step`,
+  `PUMP_SAVE_DELAY_MS = 2 s`, `last_saved_volume` — unchanged values are
+  never rewritten; `save_pump_volume` is atomic via temp file + rename,
+  §4.15) · `home_screen()` (boot + post-note idle screen: `<last event>` /
+  `Pump <vol> ml`) · `breast_pump_action` = center press, volume read at
+  press time
 - `button_gpio_pins` / `button_actions` / `button_labels` / `button_timed` —
   **index 0 = Sleep (GP2)**; EC11 center push = Breast Pump (not a button
   key). `button_timed[i]` says whether a 4xx should drop timer tracking.
 - `MIN_HOLD_MS = 150` · `HEARTBEAT_MS = 30000` (idle log marker — the only
   hang indicator left, see §4.6) · `DISPLAY_OFF_MS = 300000` (OLED idle
-  power-off, §4.13)
-- `TIMER_POLL_MS = 20000` · `TIMER_NAMES` (`"feedings": "Feeding"` is
-  generic — the API can't tell which feeding is running)
-- `active_timer` / `note_hold_until` / `_last_refresh_error_log` globals
-- `note(title, detail)` (4 s hold) · `_ended_detail(elapsed)` (shared
+  power-off, §4.13) · clock constants `CLOCK_SYNC_MS = 6 h` / `CLOCK_RETRY_MS = 5 min` / `CLOCK_STALE_MS = 24 h` / `NTP_TIMEOUT_S = 3` · `clock_due()` / `sync_clock()` (time-boxed NTP, 30-min failure-log throttle, 24 h stale-line clear, §4.14/§4.15)
+- `TIMER_POLL_MS = 20000` (a timer is running) ·
+  `TIMER_POLL_IDLE_MS = 60000` (no timer) · `TIMER_NAMES` (`"feedings":
+  "Feeding"` is generic — the API can't tell which feeding is running)
+- `active_timer` / `note_hold_until` / `last_event` (last result, ≤16 chars)
+  / `_last_refresh_error_log` globals
+- `note(title, detail, remember=False)` (4 s hold; `remember=True` on
+  results stores it as `last_event` for the home screen) · `_ended_detail(elapsed)` (shared
   `ended <duration>` formatter with 16-char fallback) ·
   `note_timer_result(result, start_ms=None)` — start → `started` + store
   label/start_ms/timer; stop → `ended <duration>` if this Pico started it,
   else `ended`
-- `refresh_timer_state()` (20 s poll; matches on the API timer name so a
+- `refresh_timer_state()` (20 s poll while a timer runs, 60 s when idle; matches on the API timer name so a
   Pico-started feeding keeps its own label/start tick; tracks only
   `timers[0]`; never raises; failures logged at most once a minute) ·
   `drop_timer_tracking()`
@@ -579,7 +632,7 @@ can never stop the app working.
 
 **lib/utils.py** — `log(msg)` (elapsed-since-boot prefix, serial only) ·
 `fmt_duration(ms)` (compact `45s` / `7m 12s` / `1h 02m 03s`) ·
-`fmt_clock(epoch)` (`Sat Oct 31 21:05`, US Pacific + DST) ·
+`fmt_clock(epoch)` (`Sat 10/31 9:05P` — 12-hour, A/P = AM/PM, `TIMEZONE` = `"US/Pacific"` default or int offset minutes) ·
 `retrieve_auth_variables` (cached, adds `Token ` once) ·
 `auth_variables_valid` · `join_path` · `partial`.
 **lib/pin.py** — `create_button`, `button_is_pressed`, persistent LED
@@ -702,6 +755,16 @@ If a stale `python.exe` holds COM6, close it (or kill the process) and retry.
   passed**, `git diff --check` clean, deploy **MATCH** for all 9 files.
   Boot log: `Clock: NTP synced` · `Connected to BabyBuddy - ready`; the
   panel top line should read the current `Sat Oct 31 HH:MM`.
+- Session 2026-10-31 (part 12, §4.15): reliability + UX polish. `make check` → **29
+  passed**, `git diff --check` clean. Volume: save delay 800 ms → 2 s, skip unchanged values, atomic temp+rename, on-screen `Volume / not
+  saved` warning. Clock: `ntptime.timeout = 3`, 30-min failure log throttle, 24 h stale-line clear, 12-hour format `Sat 10/31 9:05P` (`TIMEZONE` constant). Home screen: `<last event>` / `Pump <vol> ml`
+  at boot and after any expired note. Polling 20 s → 60 s while no timer runs; fast knob polling only while moving.
+  Deploy: all 9 files **MATCH**. Device probes: NTP clock returned
+  `Sat 10/31 10:06P` (16 chars); the volume-save sequence (temp file +
+  direct `os.rename`) read back correctly on the device filesystem and
+  the user’s saved value (125 ml) was restored after the test; boot
+  reached `Button baseline` + `Alive: idle` heartbeat, so the new home
+  screen, clock block and 60 s idle poll all ran.
 
 ## 10. Suggested next steps (ordered)
 
@@ -718,10 +781,14 @@ If a stale `python.exe` holds COM6, close it (or kill the process) and retry.
    should walk `scanning...` → `trying RileysBud` → the IP, and the serial
    log shows the escalating warm-up rounds if any attempt fails.
 3. **Router-drop check (§4.10):** reboot the router mid-session — the screen
-   should show `WiFi / reconnecting...` and recover within a 20 s tick (no
-   Pico power cycle needed). This also exercises the `rescan=True` recovery
+   should show `WiFi / reconnecting...` and recover within one housekeeping
+   tick (20 s if a timer is running, 60 s when idle — §4.15); no Pico
+   power cycle needed. This also exercises the `rescan=True` recovery
    path added in §4.11.
 4. Optional polish (only if asked): `refresh_timer_state()` tracks only
    `timers[0]` when multiple *different* timers run (documented behaviour,
-   probably fine); the volume save currently writes flash once per pause
-   longer than 800 ms, which is harmless but could be coalesced further.
+   probably fine); show a true elapsed readout for phone-started timers
+   (the API timer `start` timestamp is unused today); a `machine.WDT`
+   watchdog to auto-recover a hung HTTP call; night mode (lower
+   contrast / shorter idle timeout). The volume-save coalescing formerly
+   listed here is done (§4.15).
