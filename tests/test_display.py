@@ -30,6 +30,7 @@ def make_display():
     display.buf = FakeBuffer()
     display.ok = True
     display.height = 64
+    display.ip = None
     display.last = None
     display.awake = True
     display.dirty = False
@@ -60,11 +61,40 @@ def test_changed_text_redraws():
     assert texts == ["Sleep", "45s", "Sleep", "46s"]
 
 
+def test_ip_header_is_drawn_at_the_top():
+    display = make_display()
+    display.ip = "192.168.1.175"
+    display.text("Sleep", "45s")
+    texts = [call for call in display.buf.calls if call[0] == "text"]
+    assert texts[0] == ("text", "IP 192.168.1.175", 0, 0, 1)
+    assert texts[1] == ("text", "Sleep", 0, 20, 1)
+
+
+def test_long_ip_drops_the_label_instead_of_truncating():
+    display = make_display()
+    display.ip = "192.168.100.100"
+    display.text("Sleep", "45s")
+    texts = [call for call in display.buf.calls if call[0] == "text"]
+    assert texts[0][1] == "192.168.100.100"
+
+
+def test_ip_change_forces_a_redraw():
+    display = make_display()
+    display.ip = "192.168.1.175"
+    display.text("Sleep", "45s")
+    display.ip = "192.168.1.176"
+    display.text("Sleep", "45s")
+    headers = [call[1] for call in display.buf.calls
+               if call[0] == "text" and call[3] == 0]
+    assert headers == ["IP 192.168.1.175", "IP 192.168.1.176"]
+
+
 def test_missing_display_is_a_noop():
     display = Display.__new__(Display)
     display.buf = None
     display.ok = False
     display.height = 64
+    display.ip = None
     display.last = None
     display.awake = False
     display.dirty = False

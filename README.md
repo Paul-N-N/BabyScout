@@ -123,6 +123,10 @@ running timer**, to limit panel dimming (the display datasheet warns about
 continuous operation). Any input wakes it; a running timer keeps it on. It
 also runs at ~50% contrast for the same reason.
 
+Once WiFi is joined, the **top line of the display shows the IP address**
+(e.g. `IP 192.168.1.175`), so the device can be found on the network without
+the serial console. It is cleared while the link is down.
+
 The display is optional: if it is missing or stops answering, the app keeps
 running and the serial log remains the diagnostic channel.
 
