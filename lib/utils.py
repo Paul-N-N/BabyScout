@@ -39,6 +39,51 @@ def fmt_duration(ms):
     return str(s) + "s"
 
 
+_WEEKDAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun",
+           "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+
+def _pacific_offset_minutes(utc):
+    """
+    UTC offset in minutes for US Pacific at a UTC time tuple, including the
+    US DST rule (second Sunday in March 10:00 UTC to first Sunday in
+    November 09:00 UTC). The Pico has no timezone database, so this is the
+    one place the local-time rule lives.
+    """
+    month, day, hour = utc[1], utc[2], utc[3]
+    if month < 3 or month > 11:
+        return -8 * 60
+    if 3 < month < 11:
+        return -7 * 60
+    # tm_wday is Monday=0 .. Sunday=6. Work back to the first of the month.
+    first_wday = (utc[6] - (day - 1)) % 7
+    first_sunday = 1 + (6 - first_wday) % 7
+    if month == 3:
+        start_day = first_sunday + 7  # second Sunday
+        if day > start_day or (day == start_day and hour >= 10):
+            return -7 * 60
+        return -8 * 60
+    # November: DST ends on the first Sunday at 02:00 local daylight.
+    if day < first_sunday or (day == first_sunday and hour < 9):
+        return -7 * 60
+    return -8 * 60
+
+
+def fmt_clock(epoch_seconds):
+    """
+    Format a UTC epoch as US Pacific local time for the OLED top line:
+      "Sat Oct 31 21:05"  (exactly 16 chars)
+    """
+    utc = time.gmtime(epoch_seconds)
+    offset = _pacific_offset_minutes(utc) * 60
+    local = time.gmtime(epoch_seconds + offset)
+    return "%s %s %02d %02d:%02d" % (
+        _WEEKDAYS[local[6]], _MONTHS[local[1] - 1],
+        local[2], local[3], local[4],
+    )
+
+
 # Parsed secrets.json, cached after the first successful load. The file is
 # read on EVERY API request otherwise (flash read + JSON parse per button press
 # and per 20 s timer poll). A failed load is not cached, so it is retried.

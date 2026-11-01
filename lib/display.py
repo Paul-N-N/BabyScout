@@ -37,7 +37,8 @@ class Display:
     def __init__(self):
         self.buf = None
         self.ok = False
-        self.last = None  # last (title, detail) drawn - skips identical redraws
+        self.header = None  # optional top line (the clock)
+        self.last = None  # last (header, title, detail) drawn - skips redraws
         self.awake = False  # panel powered on?
         self.dirty = False  # framebuffer changed while the panel was off
         try:
@@ -90,9 +91,10 @@ class Display:
             # line holds exactly 16 characters. Cap every line to the width so
             # a long string can never run off the panel.
             cap = DISPLAY_WIDTH // 8
+            h = (self.header or "")[:cap]
             t = (title or "")[:cap]
             d = (detail or "")[:cap]
-            if (t, d) == self.last:
+            if (h, t, d) == self.last:
                 # Nothing changed: skip the ~1 KB I2C transfer (the encoder
                 # path redraws on every poll, so this matters).
                 return
@@ -100,13 +102,20 @@ class Display:
             if self.height >= 64:
                 # 8-row panel (128x64): scale 1 (16 chars/line), centred.
                 # (Scale 2 would only fit 8 chars per line.)
+                if h:
+                    self.buf.text(h, 0, 0, 1)
                 self.buf.text(t, 0, 20, 1)
                 if d:
                     self.buf.text(d, 0, 36, 1)
             else:
-                self.buf.text(t, 0, 0, 1)
+                # 4-row panel: header at the top, then title/detail.
+                y = 0
+                if h:
+                    self.buf.text(h, 0, 0, 1)
+                    y = 8
+                self.buf.text(t, 0, y, 1)
                 if d:
-                    self.buf.text(d, 0, 8, 1)
+                    self.buf.text(d, 0, y + 8, 1)
             if self.awake:
                 self.buf.show()
                 self.dirty = False
@@ -114,7 +123,7 @@ class Display:
                 # Panel is powered off: keep the framebuffer current but skip
                 # the I2C transfer. wake() pushes it when the screen comes back.
                 self.dirty = True
-            self.last = (t, d)
+            self.last = (h, t, d)
         except Exception:
             # Display stopped answering (I2C timeout, loose wire, ...): stop
             # trying so the app keeps running, same as if none was fitted.
@@ -123,6 +132,20 @@ class Display:
             self.last = None
             self.awake = False
             self.dirty = False
+
+    def set_header(self, header):
+        """
+        Set the optional top line (the clock) and repaint the current screen.
+        Safe while the panel is asleep: the buffer is updated and shown on wake.
+        """
+        header = (header or "")[:DISPLAY_WIDTH // 8]
+        if header == self.header:
+            return
+        self.header = header
+        if self.last:
+            # Keep the title/detail currently on screen; text() re-renders
+            # them together with the new header (and honours the sleep state).
+            self.text(self.last[1], self.last[2])
 
     def sleep(self):
         """

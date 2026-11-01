@@ -3,9 +3,11 @@ from lib.pin import (create_button, button_is_pressed, led_on, led_acknowledge,
                      led_flash_forever, create_encoder, led_nudge, Debounced)
 from lib.encoder import Encoder
 import time
+import ntptime
 import ujson
 import uos as os
-from lib.utils import retrieve_auth_variables, join_path, auth_variables_valid, partial, log, fmt_duration
+from lib.utils import (retrieve_auth_variables, join_path, auth_variables_valid,
+                       partial, log, fmt_duration, fmt_clock)
 from picoconnection import PicoConnection
 from lib.scout import connect_to_baby_buddy
 
@@ -72,6 +74,14 @@ _wifi_ok_reported = False
 # associate. Resets to 0 the moment WiFi comes up.
 _wifi_rounds_failed = 0
 
+# Clock: NTP gives UTC; lib.utils.fmt_clock converts it to US Pacific with DST.
+# The Pico has no battery-backed RTC, so it resyncs after boot and every 6 h
+# (or every 5 min while it has never had a successful sync).
+CLOCK_SYNC_MS = 6 * 60 * 60 * 1000
+CLOCK_RETRY_MS = 5 * 60 * 1000
+last_clock_attempt = None
+clock_synced = False
+
 
 def ensure_wifi(rescan=False):
     """
@@ -126,6 +136,32 @@ def ensure_wifi(rescan=False):
     return None
 
 
+def clock_due():
+    """True when the RTC should be synced (6 h normally, 5 min until it works)."""
+    if last_clock_attempt is None:
+        return True
+    interval = CLOCK_SYNC_MS if clock_synced else CLOCK_RETRY_MS
+    return time.ticks_diff(time.ticks_ms(), last_clock_attempt) >= interval
+
+
+def sync_clock():
+    """
+    Set the RTC from NTP and refresh the OLED clock line. Never raises: a
+    failed sync just leaves the previous time (or no clock) in place.
+    """
+    global clock_synced, last_clock_attempt
+    last_clock_attempt = time.ticks_ms()
+    try:
+        ntptime.settime()
+    except Exception as e:
+        log("Clock: NTP sync failed (" + str(e) + ")")
+        return False
+    clock_synced = True
+    log("Clock: NTP synced")
+    display.set_header(fmt_clock(int(time.time())))
+    return True
+
+
 def wait_for_babybuddy():
     """
     Keep trying to reach BabyBuddy until it answers, blinking the LED (main
@@ -150,6 +186,8 @@ def wait_for_babybuddy():
             continue
         _wifi_rounds_failed = 0
         display.text("Waiting...", "BabyBuddy...")
+        if clock_due():
+            sync_clock()
         try:
             # One attempt per round (the loop below is the retry) keeps this
             # iteration short, so the blink above repeats frequently.
@@ -566,12 +604,18 @@ def button_pressed():
     sw_down_since = None
     sw_acted = False
     last_tick_second = -1    # 1 Hz repaint guard for the running-timer readout
+    last_clock_text = None   # 1 min repaint guard for the clock header
     last_timer_poll = time.ticks_ms()
     last_action_ts = 0       # skip the timer poll right after a press
     last_activity_ts = time.ticks_ms()  # last button/encoder input (display timeout)
 
     while True:
         now = time.ticks_ms()
+        if clock_synced:
+            stamp = fmt_clock(int(time.time()))
+            if stamp != last_clock_text:
+                last_clock_text = stamp
+                display.set_header(stamp)
         for index in range(len(buttons)):
             down = debounced[index].update()
             if down != last[index]:
@@ -710,6 +754,8 @@ def button_pressed():
                     _wifi_rounds_failed += 1  # next round gets a longer warm-up
             else:
                 refresh_timer_state()
+                if clock_due():
+                    sync_clock()
 
         # --- OLED idle timeout -------------------------------------------------
         # Datasheet: continuous operation dims the panel after ~1000 h, so turn

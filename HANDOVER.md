@@ -419,6 +419,27 @@ contrast (0xFF)** 24/7, with a mostly static idle screen.
   128x64 (8-page), not 128x32.
 - Tests: display sleep/wake/buffering added; suite is now **25 tests**.
 
+### 4.14 OLED clock (session 2026-10-31, part 11)
+
+User request: show the date and time as `Sat Oct 31 HH:MM` at the top.
+
+- `lib/utils.py`: `fmt_clock(epoch_seconds)` returns `Sat Oct 31 21:05`
+  (exactly 16 chars, so it fills one OLED line). NTP supplies UTC; the helper
+  applies **US Pacific** time with the real DST rule (second Sunday in March
+  10:00 UTC to first Sunday in November 09:00 UTC).
+- `lib/display.py`: new optional `Display.header` plus `set_header()`. The
+  header is drawn at **y=0**; title/detail stay at y=20/36 on 128x64 (the
+  128x32 fallback shifts them down one line). The redraw cache keys on
+  `(header, title, detail)`, and `set_header()` repaints the screen that is
+  already showing. While the panel is asleep it updates the buffer only.
+- `main.py`: `import ntptime`; `CLOCK_SYNC_MS = 6 h`, `CLOCK_RETRY_MS = 5 min`.
+  `sync_clock()` runs once WiFi is up (during boot) and from the 20 s
+  housekeeping tick. The main loop recomputes the clock string and calls
+  `display.set_header()` only when the minute changes. The line stays blank
+  until the first successful sync (the RTC has no battery backup).
+- Tests: header placement/repaint and Pacific DST formatting added; suite is
+  now **28 tests**.
+
 ## 5. Current OLED message table (all lines ≤16 chars)
 
 | Situation | Line 1 | Line 2 |
@@ -444,6 +465,10 @@ contrast (0xFF)** 24/7, with a mostly static idle screen.
 
 Labels: `Sleep`, `Wet Diaper`, `Solid Diaper`, `Wet + Solid`, `Bottle Feed`,
 `Left Breast`, `Breast Feed`, `Right Breast`, `Tummy Time`, `Breast Pump`.
+
+Once NTP sync succeeds, every screen also shows the local clock on the top
+line (`Sat Oct 31 21:05`, US Pacific with DST, updated once a minute); it is
+blank until the first sync (§4.14).
 
 The panel is powered off after 5 minutes with no input and no running timer
 (§4.13); any input wakes it. This is intentional, not a fault.
@@ -546,13 +571,15 @@ The panel is powered off after 5 minutes with no input and no running timer
 
 **lib/display.py** — `DISPLAY_WIDTH/HEIGHT` (128/64) ·
 `DISPLAY_CONTRAST = 0x7F` · `find_ssd1306()` (scans 0x3C then 0x3D) ·
-`Display.text()` (16-char cap, height-aware y-positions, identical-redraw
-cache) · `Display.sleep()` / `wake()` (`poweroff`/`poweron`, dirty-buffer
-push, §4.13). A missing/broken display is a no-op by design — it can never
-stop the app working.
+`Display.text()` (16-char cap, height-aware y-positions, optional
+`Display.header` at the top, identical-redraw cache) · `Display.set_header()`
+(clock repaint) · `Display.sleep()` / `wake()` (`poweroff`/`poweron`,
+dirty-buffer push, §4.13). A missing/broken display is a no-op by design — it
+can never stop the app working.
 
 **lib/utils.py** — `log(msg)` (elapsed-since-boot prefix, serial only) ·
 `fmt_duration(ms)` (compact `45s` / `7m 12s` / `1h 02m 03s`) ·
+`fmt_clock(epoch)` (`Sat Oct 31 21:05`, US Pacific + DST) ·
 `retrieve_auth_variables` (cached, adds `Token ` once) ·
 `auth_variables_valid` · `join_path` · `partial`.
 **lib/pin.py** — `create_button`, `button_is_pressed`, persistent LED
@@ -666,6 +693,15 @@ If a stale `python.exe` holds COM6, close it (or kill the process) and retry.
   on the first attempt (no retries). After the test, a read-only probe showed
   `ACTIVE_TIMERS []`, and `make verify PORT=COM6` reported **MATCH** for all
   9 files — the device is in sync with the working tree.
+- Session 2026-10-31 (part 9, §4.13): OLED idle power-off verified with a
+  360 s serial capture — `Display off (idle)` at **331.1 s** (exactly 300 s
+  after ready at 31.0 s), loop still alive afterwards; a knob turn at
+  **467.6 s** produced `Display on` + `Pump volume: 120 ml (saved)`.
+  `make check` → **25 passed**, deploy **MATCH** for all 9 files.
+- Session 2026-10-31 (part 11, §4.14): clock added. `make check` → **28
+  passed**, `git diff --check` clean, deploy **MATCH** for all 9 files.
+  Boot log: `Clock: NTP synced` · `Connected to BabyBuddy - ready`; the
+  panel top line should read the current `Sat Oct 31 HH:MM`.
 
 ## 10. Suggested next steps (ordered)
 

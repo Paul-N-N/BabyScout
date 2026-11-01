@@ -123,6 +123,11 @@ running timer**, to limit panel dimming (the display datasheet warns about
 continuous operation). Any input wakes it; a running timer keeps it on. It
 also runs at ~50% contrast for the same reason.
 
+Once NTP sync succeeds, the **top line shows the local clock**, e.g.
+`Sat Oct 31 21:05` (US Pacific, DST-aware), refreshed once a minute. The Pico
+has no battery-backed RTC, so it syncs after each boot and every 6 hours; the
+line is blank until the first successful sync.
+
 The display is optional: if it is missing or stops answering, the app keeps
 running and the serial log remains the diagnostic channel.
 

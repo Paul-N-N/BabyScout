@@ -1,4 +1,5 @@
 from lib import utils
+import calendar
 
 
 def test_fmt_duration_compact_and_bounded():
@@ -11,6 +12,23 @@ def test_fmt_duration_compact_and_bounded():
     assert len(utils.fmt_duration(86_399_000)) <= 16
     # Negative / clock skew is clamped, never a negative duration.
     assert utils.fmt_duration(-5) == "0s"
+
+
+def test_fmt_clock_pacific_dst_and_line_length():
+    def epoch(*utc):
+        return calendar.timegm(utc + (0, 0, 0, 0))
+
+    # DST still active (before 09:00 UTC on the first Sunday in November).
+    assert utils.fmt_clock(epoch(2026, 11, 1, 4, 5)) == "Sat Oct 31 21:05"
+    # DST ended at 09:00 UTC: local time is now PST.
+    assert utils.fmt_clock(epoch(2026, 11, 1, 10, 5)) == "Sun Nov 01 02:05"
+    # DST starts at 10:00 UTC on the second Sunday in March.
+    assert utils.fmt_clock(epoch(2026, 3, 8, 9, 59)) == "Sun Mar 08 01:59"
+    assert utils.fmt_clock(epoch(2026, 3, 8, 10, 0)) == "Sun Mar 08 03:00"
+    # Standard time in January.
+    assert utils.fmt_clock(epoch(2026, 1, 15, 20, 0)) == "Thu Jan 15 12:00"
+    # Every clock string must fit the OLED's 16-char line exactly.
+    assert len(utils.fmt_clock(epoch(2026, 11, 1, 4, 5))) == 16
 
 
 def test_auth_variables_valid():
