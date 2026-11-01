@@ -44,7 +44,7 @@ the reference build.
 | 1× rotary knob | [EC11 encoder with center push](https://www.amazon.com/dp/B0G48Z8B9Q) | turn = pump volume, center press = breast pump |
 | 9× keys | [blue MX-style switches](https://www.amazon.com/s?k=keyboard+switches+blue+mx&i=electronics) | clicky tactiles; any momentary 100%-pitch switch works |
 | 1× enclosure | ["Raspberry Pi Pico Macropad"](https://www.printables.com/model/542200-raspberry-pi-pico-macropad) by Jason Giroux on Printables | 3D-printed |
-| ~25 jumper wires | — | plus a micro-USB cable (5 V power) |
+| ~25 wires | — | soldered direct to the Pico and the parts; plus a micro-USB cable (5 V power) |
 
 For labeled keys, the [Vostok Labs keycap legend generator](https://vostoklabs.github.io/SVG-keycap-generator/)
 turns any text or icon into a print-ready two-color 3MF keycap — printing one per

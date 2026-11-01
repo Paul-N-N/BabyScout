@@ -19,7 +19,7 @@ Everything in this file matches the deployed code exactly
 | EC11 rotary encoder with center push button | 4 (A, B, C, GND) | 4 wires; the +V pin is left unconnected |
 | SSD1306 OLED 0.96" I2C module | 4 (GND, VCC, SCL, SDA) | **I2C version, not SPI** |
 | Pico 2 W | — | powered via micro-USB (5 V) |
-| Jumper wires | — | ~25 wires |
+| Wire | — | ~25, soldered direct to the Pico and the parts |
 
 ## Master diagram
 
