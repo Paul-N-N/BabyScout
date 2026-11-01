@@ -481,25 +481,60 @@ switch the clock to 12-hour time.
 - Tests: clock format/DST/12-hour edges (midnight & noon → 12:xx) and the
   fixed-offset `TIMEZONE` path; suite is now **29 tests**.
 
+### 4.16 The spare 4th line: `since HH:MM` + `at HH:MM` (session 2026-10-31, part 13)
+
+User request: put the display's unused 4th line to work. Of five proposed
+uses, the user chose #1 (`since` while a timer runs) and #2 (`at` for the
+last event on the home screen). The others (RSSI, HTTP code, child name)
+were proposed only and are NOT implemented.
+
+- **Geometry** (`lib/display.py`): on 128x64 the foot line sits at **y=48**
+  under header y=0 / title y=20 / detail y=36 — the existing three lines are
+  untouched. 128x32 panels have no room for a foot and ignore it.
+- `Display.text(title, detail, foot=None)`. The redraw cache now keys on
+  `(header, title, detail, foot)`, and `set_header()` repaints with
+  `self.last[3]`, so a clock update never drops the foot line.
+- **`since HH:MM` while a timer runs** (`main.py`): `active_timer` carries
+  a `"since"` wall-clock epoch. Pico-started: `int(time.time())` at start
+  (None while the clock has never synced). Phone-started:
+  `iso_to_epoch(t.get("start"))` from the API — so a phone timer now shows
+  a **true elapsed count-up** plus `since HH:MM` instead of the bare
+  `from the app` (that fallback remains only when no start time is known).
+  When such a timer ends (poll or Pico button), the result shows the true
+  `ended <duration>`.
+- **`at HH:MM` on the home screen** (`main.py`): `last_event_at` is stamped
+  in `note(..., remember=True)` (only when `clock_synced`); `home_screen()`
+  shows the foot only when both `last_event` and `last_event_at` exist.
+- **`lib/utils.py`**: `fmt_time(epoch_seconds)` — local 12-hour time only
+  (`9:05P`); `fmt_clock()` delegates its time part to it, passing the UTC
+  epoch (passing the already-shifted one double-applied the offset and
+  broke the DST tests). `iso_to_epoch(value)` parses BabyBuddy's
+  `"2026-10-31T22:10:00.123456Z"` timestamps to epoch seconds (Z-only;
+  never raises).
+- Tests: foot-line placement/cache/repaint, small-panel no-foot,
+  `fmt_time`, `iso_to_epoch` (leap year + bad inputs); suite is now
+  **35 tests**.
+
 ## 5. Current OLED message table (all lines ≤16 chars)
 
-| Situation | Line 1 | Line 2 |
-|---|---|---|
-| Idle (home) | `BabyScout ready` | `Pump <vol> ml` |
-| Home (after a result) | `<last event>` (≤16) | `Pump <vol> ml` |
-| Boot | `BabyScout` | `starting up...` |
-| Press fired (before the API answers) | `<label>` | `recording...` |
-| Timer started (Pico) | `<label>` | `started` |
-| Timer running (Pico) | `<label>` | `45s` / `7m 12s` / `1h 02m 03s` |
-| Timer running (phone) | `<label>` | `from the app` |
-| Timer running (phone, feeding) | `Feeding` | `from the app` |
-| Timer ended, duration known | `<label>` | `ended 45s` / `ended 1h 02m 03s` |
-| Timer ended, started remotely | `<label>` | `ended` |
-| Immediate action OK | `Recorded` | `<label>` |
-| 4xx rejected | `FAILED` | `<label>` |
-| Network retry | `Retrying...` | `<label>` |
-| Encoder turning | `Pump Volume` | `100 ml` |
-| Encoder save failed | `Volume` | `not saved` |
+| Situation | Line 1 | Line 2 | Line 3 (128x64 only) |
+|---|---|---|---|
+| Idle (home) | `BabyScout ready` | `Pump <vol> ml` | — |
+| Home (after a result) | `<last event>` (≤16) | `Pump <vol> ml` | `at 9:04P` (when clock synced) |
+| Boot | `BabyScout` | `starting up...` | — |
+| Press fired (before the API answers) | `<label>` | `recording...` | — |
+| Timer started (Pico) | `<label>` | `started` | — |
+| Timer running (Pico) | `<label>` | `45s` / `7m 12s` / `1h 02m 03s` | `since 9:41P` (when clock synced) |
+| Timer running (phone, start known) | `<label>` | `45s` / `7m 12s` (true elapsed) | `since 9:41P` |
+| Timer running (phone, start unknown) | `<label>` | `from the app` | — |
+| Timer running (phone, feeding) | `Feeding` | as the two rows above | as above |
+| Timer ended, duration known | `<label>` | `ended 45s` / `ended 1h 02m 03s` | — |
+| Timer ended, started remotely | `<label>` | `ended` | — |
+| Immediate action OK | `Recorded` | `<label>` | — |
+| 4xx rejected | `FAILED` | `<label>` | — |
+| Network retry | `Retrying...` | `<label>` | — |
+| Encoder turning | `Pump Volume` | `100 ml` | — |
+| Encoder save failed | `Volume` | `not saved` | — |
 | WiFi joining | `WiFi` | `scanning...` / `no APs - waiting` / `trying <SSID9>` / `retry shortly` |
 | WiFi joined (also while waiting for BabyBuddy) | `WiFi` | `192.168.1.175` |
 | Waiting, no WiFi yet | `Waiting...` | `no WiFi yet` |
@@ -511,7 +546,11 @@ Labels: `Sleep`, `Wet Diaper`, `Solid Diaper`, `Wet + Solid`, `Bottle Feed`,
 Once NTP sync succeeds, every screen also shows the local clock on the top
 line (`Sat 10/31 9:05P` — 12-hour, A/P = AM/PM, US Pacific with DST by
 default, updated once a minute); it is blank until the first sync and
-cleared if no sync succeeds for 24 h (§4.14, §4.15).
+cleared if no sync succeeds for 24 h (§4.14, §4.15). The spare 4th line
+(128x64 only) shows *when*: `since 9:41P` while a timer runs (from the
+Pico start tick, or the API's `start` timestamp for phone timers) and
+`at 9:04P` for the last event on the home screen; both are blank until the
+clock has synced (§4.16).
 
 The panel is powered off after 5 minutes with no input and no running timer
 (§4.13); any input wakes it. This is intentional, not a fault. When no timer
@@ -584,16 +623,19 @@ runs and a status note has expired, the screen returns to the home screen
 - `TIMER_POLL_MS = 20000` (a timer is running) ·
   `TIMER_POLL_IDLE_MS = 60000` (no timer) · `TIMER_NAMES` (`"feedings":
   "Feeding"` is generic — the API can't tell which feeding is running)
-- `active_timer` / `note_hold_until` / `last_event` (last result, ≤16 chars)
-  / `_last_refresh_error_log` globals
+- `active_timer` (also carries `"since"` = wall-clock epoch, §4.16) /
+  `note_hold_until` / `last_event` (last result, ≤16 chars) /
+  `last_event_at` (wall-clock epoch of `last_event`) /
+  `_last_refresh_error_log` globals
 - `note(title, detail, remember=False)` (4 s hold; `remember=True` on
   results stores it as `last_event` for the home screen) · `_ended_detail(elapsed)` (shared
   `ended <duration>` formatter with 16-char fallback) ·
   `note_timer_result(result, start_ms=None)` — start → `started` + store
-  label/start_ms/timer; stop → `ended <duration>` if this Pico started it,
-  else `ended`
+  label/start_ms/timer/since; stop → `ended <duration>` when the start time
+  is known (Pico tick or API `start`, §4.16), else `ended`
 - `refresh_timer_state()` (20 s poll while a timer runs, 60 s when idle; matches on the API timer name so a
-  Pico-started feeding keeps its own label/start tick; tracks only
+  Pico-started feeding keeps its own label/start tick; a phone timer gets
+  `"since"` from `iso_to_epoch(t.get("start"))` (§4.16); tracks only
   `timers[0]`; never raises; failures logged at most once a minute) ·
   `drop_timer_tracking()`
 - `_handle_action(action, label, timed=False, press_ts=None)` — screen
@@ -624,15 +666,19 @@ runs and a status note has expired, the screen returns to the home screen
 
 **lib/display.py** — `DISPLAY_WIDTH/HEIGHT` (128/64) ·
 `DISPLAY_CONTRAST = 0x7F` · `find_ssd1306()` (scans 0x3C then 0x3D) ·
-`Display.text()` (16-char cap, height-aware y-positions, optional
-`Display.header` at the top, identical-redraw cache) · `Display.set_header()`
-(clock repaint) · `Display.sleep()` / `wake()` (`poweroff`/`poweron`,
-dirty-buffer push, §4.13). A missing/broken display is a no-op by design — it
-can never stop the app working.
+`Display.text(title, detail, foot=None)` (16-char cap, height-aware
+y-positions: header y=0, title y=20, detail y=36, foot y=48; optional
+`Display.header` at the top, `(header, title, detail, foot)` redraw cache;
+foot ignored on 128x32 panels, §4.16) · `Display.set_header()` (clock
+repaint, keeps the foot line) · `Display.sleep()` / `wake()`
+(`poweroff`/`poweron`, dirty-buffer push, §4.13). A missing/broken display is
+a no-op by design — it can never stop the app working.
 
 **lib/utils.py** — `log(msg)` (elapsed-since-boot prefix, serial only) ·
 `fmt_duration(ms)` (compact `45s` / `7m 12s` / `1h 02m 03s`) ·
 `fmt_clock(epoch)` (`Sat 10/31 9:05P` — 12-hour, A/P = AM/PM, `TIMEZONE` = `"US/Pacific"` default or int offset minutes) ·
+`fmt_time(epoch)` (`9:05P` — the time part of `fmt_clock`, also the `since`/`at` foot lines, §4.16) ·
+`iso_to_epoch("2026-10-31T22:10:00.123456Z")` (BabyBuddy timestamps → epoch seconds; Z-only; never raises, §4.16) ·
 `retrieve_auth_variables` (cached, adds `Token ` once) ·
 `auth_variables_valid` · `join_path` · `partial`.
 **lib/pin.py** — `create_button`, `button_is_pressed`, persistent LED
@@ -765,6 +811,21 @@ If a stale `python.exe` holds COM6, close it (or kill the process) and retry.
   the user’s saved value (125 ml) was restored after the test; boot
   reached `Button baseline` + `Alive: idle` heartbeat, so the new home
   screen, clock block and 60 s idle poll all ran.
+- Session 2026-10-31 (part 13, §4.16): spare 4th line. `make check` → **35
+  passed**, `git diff --check` clean, deploy **MATCH** for all 9 files.
+  Boot log: `Clock: NTP synced` · `Connected to BabyBuddy - ready` ·
+  `Button baseline` all 0 · `Alive: idle` heartbeat on schedule.
+  On-device probes: `fmt_time` → `10:25P` (matches `fmt_clock`) ·
+  `iso_to_epoch('2026-10-31T22:10:00.123456Z')` → 1793484600 (== host
+  `calendar.timegm`) · bad inputs (`garbage`, `+05:00`, `None`) → None.
+  ⚠ mpremote quirk found: after an exec session that ends in a
+  traceback, the next `mpremote connect` can silently RESET the board
+  into a half-state (WiFi joined, but the main loop went silent — no
+  heartbeats on serial). Recovered with a clean
+  `mpremote connect COM6 reset` + fresh boot capture (ready @ 33 s,
+  heartbeat @ 63 s). Avoid display-touching probes mid-session; the
+  foot-line rendering is covered by unit tests, and a live `since`/`at`
+  screen check needs a real timer (ask first).
 
 ## 10. Suggested next steps (ordered)
 
@@ -787,8 +848,7 @@ If a stale `python.exe` holds COM6, close it (or kill the process) and retry.
    path added in §4.11.
 4. Optional polish (only if asked): `refresh_timer_state()` tracks only
    `timers[0]` when multiple *different* timers run (documented behaviour,
-   probably fine); show a true elapsed readout for phone-started timers
-   (the API timer `start` timestamp is unused today); a `machine.WDT`
-   watchdog to auto-recover a hung HTTP call; night mode (lower
-   contrast / shorter idle timeout). The volume-save coalescing formerly
-   listed here is done (§4.15).
+   probably fine); a `machine.WDT` watchdog to auto-recover a hung HTTP
+   call; night mode (lower contrast / shorter idle timeout). The
+   volume-save coalescing and the phone-timer elapsed readout formerly
+   listed here are done (§4.15, §4.16).

@@ -111,10 +111,10 @@ There is no CI; run `make check` before deploying.
 | Ready | `BabyScout ready` / `Pump <vol> ml` | solid on |
 | Press fired | `<label>` / `recording...` | quick acknowledge blink |
 | Recorded | `Recorded` / `<label>` | success pattern |
-| Timer running | `<label>` / `45s` (live) | solid on |
+| Timer running | `<label>` / `45s` (live) / `since 9:41P` | solid on |
 | Timer ended | `<label>` / `ended 45s` | success pattern |
 | Rejected / unreachable | `FAILED` / `<label>` | failure pattern (ends dark) |
-| Home (after a result) | `<last event>` / `Pump <vol> ml` | solid on |
+| Home (after a result) | `<last event>` / `Pump <vol> ml` / `at 9:04P` | solid on |
 | WiFi down | `WiFi` / `reconnecting...` | blinking while not ready |
 | Idle for 5 minutes (no timer) | panel off | solid on |
 | Any button/encoder input | wakes instantly, then normal feedback | acknowledge blink |
@@ -131,6 +131,11 @@ once a minute. The Pico has no battery-backed RTC, so it syncs after each boot
 and every 6 hours; the line is blank until the first successful sync and is
 cleared (rather than shown stale) if no sync succeeds for 24 hours. NTP
 queries are time-boxed (3 s) so a dead network can't freeze the buttons.
+
+The **bottom line** (the spare 4th line) shows *when*: a running timer shows
+`since 9:41P` (from the API's start time, so phone-started timers count up
+for real), and the home screen shows `at 9:04P` for the last event. Both are
+blank until the clock has synced.
 
 The pump volume is written to flash only when it actually changes, about
 2 s after the knob stops turning (a slow multi-detent turn costs one write),

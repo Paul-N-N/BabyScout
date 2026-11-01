@@ -91,14 +91,64 @@ def fmt_clock(epoch_seconds):
     utc = time.gmtime(epoch_seconds)
     offset = _local_offset_minutes(utc) * 60
     local = time.gmtime(epoch_seconds + offset)
+    # fmt_time re-applies the offset from the UTC epoch itself, so pass the
+    # original epoch (NOT the already-shifted one) - it yields the same local.
+    return "%s %02d/%02d %s" % (
+        _WEEKDAYS[local[6]], local[1], local[2],
+        fmt_time(epoch_seconds),
+    )
+
+
+def fmt_time(epoch_seconds):
+    """
+    Local wall-clock time only, 12-hour: "9:05P" / "12:30A" (5-6 chars).
+    Same TIMEZONE/DST handling as fmt_clock; used for the "since HH:MM"
+    (running timer) and "at HH:MM" (home screen) context lines.
+    """
+    utc = time.gmtime(epoch_seconds)
+    offset = _local_offset_minutes(utc) * 60
+    local = time.gmtime(epoch_seconds + offset)
     hour = local[3]
     suffix = "A" if hour < 12 else "P"
     hour12 = hour % 12
     if hour12 == 0:
         hour12 = 12
-    return "%s %02d/%02d %d:%02d%s" % (
-        _WEEKDAYS[local[6]], local[1], local[2], hour12, local[4], suffix,
-    )
+    return "%d:%02d%s" % (hour12, local[4], suffix)
+
+
+def _days_from_civil(year, month, day):
+    """Days since 1970-01-01 for a civil date (proleptic Gregorian)."""
+    year -= month <= 2
+    era = (year if year >= 0 else year - 399) // 400
+    year_of_era = year - era * 400
+    day_of_year = (153 * (month + (-3 if month > 2 else 9)) + 2) // 5 + day - 1
+    day_of_era = (year_of_era * 365 + year_of_era // 4
+                  - year_of_era // 100 + day_of_year)
+    return era * 146097 + day_of_era - 719468
+
+
+def iso_to_epoch(value):
+    """
+    BabyBuddy's ISO-8601 UTC timestamps ("2026-10-31T22:10:00.123456Z")
+    to Unix epoch seconds, or None when not parseable. Only the Z (UTC)
+    form is supported - that is what the API sends.
+    """
+    if not isinstance(value, str) or "T" not in value:
+        return None
+    try:
+        date_part, time_part = value.split("T", 1)
+        year, month, day = [int(part) for part in date_part.split("-")]
+        if time_part.endswith("Z"):
+            time_part = time_part[:-1]
+        elif "+" in time_part:
+            return None  # non-UTC offsets are not supported
+        if "." in time_part:
+            time_part = time_part.split(".", 1)[0]
+        hour, minute, second = [int(part) for part in time_part.split(":")]
+        return (_days_from_civil(year, month, day) * 86400
+                + hour * 3600 + minute * 60 + second)
+    except Exception:
+        return None
 
 
 # Parsed secrets.json, cached after the first successful load. The file is

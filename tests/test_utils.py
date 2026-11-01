@@ -42,6 +42,37 @@ def test_fmt_clock_accepts_a_fixed_offset(monkeypatch):
     assert utils.fmt_clock(epoch) == "Thu 01/15 3:00P"
 
 
+def test_fmt_time_12_hour():
+    def epoch(*utc):
+        return calendar.timegm(utc + (0, 0, 0))
+
+    # Local (US Pacific) times: noon/midnight edge and a normal hour.
+    assert utils.fmt_time(epoch(2026, 1, 15, 20, 0)) == "12:00P"
+    assert utils.fmt_time(epoch(2026, 1, 15, 8, 0)) == "12:00A"
+    # 21:05 PDT (DST active) -> 9:05P
+    assert utils.fmt_time(epoch(2026, 11, 1, 4, 5)) == "9:05P"
+    # Fits the "since " / "at " context lines: "since 10:05P" is 13 chars.
+    assert len("since " + utils.fmt_time(0)) <= 16
+
+
+def test_iso_to_epoch_parses_babybuddy_timestamps():
+    # Fractional seconds + Z (the form the API sends).
+    assert (utils.iso_to_epoch("2026-10-31T22:10:00.123456Z")
+            == calendar.timegm((2026, 10, 31, 22, 10, 0, 0, 0, 0)))
+    # No fraction.
+    assert (utils.iso_to_epoch("2026-03-08T10:00:00Z")
+            == calendar.timegm((2026, 3, 8, 10, 0, 0, 0, 0, 0)))
+    # Leap-year day count.
+    assert (utils.iso_to_epoch("2024-02-29T23:59:59Z")
+            == calendar.timegm((2024, 2, 29, 23, 59, 59, 0, 0, 0)))
+    # Unparseable / unsupported forms -> None (never raises).
+    assert utils.iso_to_epoch("garbage") is None
+    assert utils.iso_to_epoch("2026-10-31 22:10:00Z") is None
+    assert utils.iso_to_epoch("2026-03-08T10:00:00+05:00") is None
+    assert utils.iso_to_epoch(None) is None
+    assert utils.iso_to_epoch(12345) is None
+
+
 def test_auth_variables_valid():
     assert not utils.auth_variables_valid(None)
     assert not utils.auth_variables_valid({})

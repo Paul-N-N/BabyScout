@@ -70,6 +70,49 @@ def test_header_is_drawn_at_the_top():
     assert texts[1] == ("text", "Sleep", 0, 20, 1)
 
 
+def test_foot_line_is_the_spare_4th_line():
+    display = make_display()
+    display.text("Sleep", "1h 02m 03s", "since 9:41P")
+    texts = [call for call in display.buf.calls if call[0] == "text"]
+    assert texts[0] == ("text", "Sleep", 0, 20, 1)
+    assert texts[1] == ("text", "1h 02m 03s", 0, 36, 1)
+    assert texts[2] == ("text", "since 9:41P", 0, 48, 1)
+
+
+def test_foot_omitted_when_none_and_in_redraw_cache():
+    display = make_display()
+    display.text("Sleep", "45s")
+    drawn = len(display.buf.calls)
+    # Same lines, no foot: identical to the cached (h, t, d, f) -> skipped.
+    display.text("Sleep", "45s", None)
+    assert len(display.buf.calls) == drawn
+    # A foot appearing forces a repaint...
+    display.text("Sleep", "45s", "since 9:41P")
+    with_foot = len(display.buf.calls)
+    assert ("text", "since 9:41P", 0, 48, 1) in display.buf.calls
+    # ...and it being dropped again forces another.
+    display.text("Sleep", "45s")
+    assert len(display.buf.calls) > with_foot
+
+
+def test_set_header_keeps_the_foot_line():
+    display = make_display()
+    display.text("Sleep", "45s", "since 9:41P")
+    display.set_header("Sat Oct 31 21:05")
+    texts = [call for call in display.buf.calls
+             if call[0] == "text" and call[1] == "since 9:41P"]
+    assert texts[-1] == ("text", "since 9:41P", 0, 48, 1)
+
+
+def test_small_panel_has_no_foot_line():
+    display = make_display()
+    display.height = 32
+    display.text("Sleep", "45s", "since 9:41P")
+    ys = sorted({call[3] for call in display.buf.calls if call[0] == "text"})
+    assert max(ys) < 32  # nothing drawn below the 4-row panel
+    assert ("text", "since 9:41P", 0, 48, 1) not in display.buf.calls
+
+
 def test_set_header_repaints_the_current_screen():
     display = make_display()
     display.text("Sleep", "45s")

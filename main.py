@@ -7,7 +7,7 @@ import ntptime
 import ujson
 import uos as os
 from lib.utils import (retrieve_auth_variables, join_path, auth_variables_valid,
-                       partial, log, fmt_duration, fmt_clock)
+                       partial, log, fmt_duration, fmt_clock, fmt_time, iso_to_epoch)
 from picoconnection import PicoConnection
 from lib.scout import connect_to_baby_buddy
 
@@ -89,6 +89,7 @@ last_clock_ok = None
 clock_synced = False
 _last_clock_error_log = None
 last_event = None  # last recorded/ended activity, shown on the home screen
+last_event_at = None  # wall-clock epoch of last_event (for "at HH:MM")
 
 
 def ensure_wifi(rescan=False):
@@ -252,11 +253,15 @@ def home_screen():
     """
     The idle screen: the last recorded/ended event (or a ready message) plus
     the current pump volume, so the knob's setting is visible without
-    touching it. Called at boot, and again whenever a status note expires
-    with no running timer.
+    touching it. The 4th line shows WHEN the last event happened (if the
+    clock is synced). Called at boot, and again whenever a status note
+    expires with no running timer.
     """
     detail = "Pump " + str(pump_volume) + " ml"
-    display.text(last_event or "BabyScout ready", detail)
+    foot = None
+    if last_event and last_event_at is not None:
+        foot = "at " + fmt_time(last_event_at)
+    display.text(last_event or "BabyScout ready", detail, foot)
 
 
 def wait_for_babybuddy():
@@ -432,12 +437,16 @@ def note(title, detail=None, remember=False):
     """
     global note_hold_until
     global last_event
+    global last_event_at
     wake_display()
     display.text(title, detail)
     note_hold_until = time.ticks_ms() + 4000
     if remember:
         text = title if not detail else title + " " + detail
         last_event = text[:DISPLAY_WIDTH // 8]
+        # Wall-clock time of the event, so the home screen can show "at HH:MM".
+        # None while the clock has never synced (no past time to show).
+        last_event_at = int(time.time()) if clock_synced else None
 
 
 def _ended_detail(elapsed):
@@ -474,6 +483,9 @@ def note_timer_result(result, start_ms=None):
             "label": label,
             "start_ms": start_ms if start_ms is not None else time.ticks_ms(),
             "timer": result.get("timer"),
+            # Wall-clock start time, so the 4th line can show "since HH:MM".
+            # None while the clock has never synced.
+            "since": int(time.time()) if clock_synced else None,
         }
         note(label, "started", remember=True)
     else:
@@ -482,6 +494,9 @@ def note_timer_result(result, start_ms=None):
         if ended and ended["label"] == label and ended["start_ms"] is not None:
             elapsed = time.ticks_diff(time.ticks_ms(), ended["start_ms"])
             note(label, _ended_detail(elapsed), remember=True)
+        elif ended and ended["label"] == label and ended.get("since") is not None:
+            note(label, _ended_detail(
+                (int(time.time()) - ended["since"]) * 1000), remember=True)
         else:
             note(label, "ended", remember=True)
 
@@ -506,6 +521,11 @@ def refresh_timer_state():
                     note(ended["label"], _ended_detail(
                         time.ticks_diff(time.ticks_ms(), ended["start_ms"])),
                         remember=True)
+                elif ended.get("since") is not None:
+                    # Phone-started but we know its start timestamp: real duration.
+                    note(ended["label"], _ended_detail(
+                        (int(time.time()) - ended["since"]) * 1000),
+                        remember=True)
                 else:
                     note(ended["label"], "ended", remember=True)
             return
@@ -526,7 +546,15 @@ def refresh_timer_state():
         # instead of being reset to "Feeding / from the app" - which would
         # lose the live elapsed readout.
         if active_timer is None or active_timer.get("timer") != name:
-            active_timer = {"label": label, "start_ms": None, "timer": name}
+            # The API's "start" timestamp lets us show real elapsed time +
+            # "since HH:MM" for a phone-started timer (None if absent/unsynced).
+            since = iso_to_epoch(t.get("start"))
+            active_timer = {
+                "label": label,
+                "start_ms": None,
+                "timer": name,
+                "since": since,
+            }
             note(label, "from the app")
     except Exception as e:
         # Display sync must NEVER take the app down: on any glitch, keep the
@@ -812,16 +840,28 @@ def button_pressed():
                 log("enc sw " + ("down" if sw_current else "up") + " (resync)")
 
         # --- Display: live readout for a running timer (1 Hz) ----------------
-        # While a timer is running, keep the screen on its elapsed time (or,
-        # if it was started on a phone - the Pico has no clock - just the fact
-        # that it is running). Status messages (note()) hold the screen first.
+        # While a timer is running, keep the screen on its elapsed time. The
+        # 4th line shows "since HH:MM" whenever the start time is known - Pico
+        # timers store their start tick, phone timers carry the API's "start".
+        # Only when neither is known (clock never synced + phone timer) do we
+        # fall back to the bare "from the app". Status notes hold the screen
+        # first (note_hold_until).
         if (active_timer is not None
                 and time.ticks_diff(time.ticks_ms(), note_hold_until) >= 0):
+            since = active_timer.get("since")
             if active_timer["start_ms"] is not None:
                 tick = time.ticks_diff(time.ticks_ms(), active_timer["start_ms"])
                 if (tick // 1000) != last_tick_second:
                     last_tick_second = tick // 1000
-                    display.text(active_timer["label"], fmt_duration(tick))
+                    foot = "since " + fmt_time(since) if since is not None else None
+                    display.text(active_timer["label"], fmt_duration(tick), foot)
+            elif since is not None:
+                # Phone-started: elapsed from the API's start timestamp.
+                tick = (int(time.time()) - since) * 1000
+                if (tick // 1000) != last_tick_second:
+                    last_tick_second = tick // 1000
+                    display.text(active_timer["label"], fmt_duration(tick),
+                                 "since " + fmt_time(since))
             elif last_tick_second != -2:
                 last_tick_second = -2
                 display.text(active_timer["label"], "from the app")

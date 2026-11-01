@@ -30,15 +30,16 @@ DISPLAY_CONTRAST = 0x7F
 
 class Display:
     """
-    Thin wrapper: text(title, detail) updates the two main lines. ok is False
-    (and every method a no-op) when no display is present or one failed.
+    Thin wrapper: text(title, detail, foot) updates the main lines (plus the
+    optional 4th "context" line on 128x64 panels). ok is False (and every
+    method a no-op) when no display is present or one failed.
     """
 
     def __init__(self):
         self.buf = None
         self.ok = False
         self.header = None  # optional top line (the clock)
-        self.last = None  # last (header, title, detail) drawn - skips redraws
+        self.last = None  # last (header, title, detail, foot) drawn - skips redraws
         self.awake = False  # panel powered on?
         self.dirty = False  # framebuffer changed while the panel was off
         try:
@@ -79,9 +80,10 @@ class Display:
             self.ok = False
             log("Display: init failed (" + str(e) + ") - continuing without one.")
 
-    def text(self, title, detail=None):
+    def text(self, title, detail=None, foot=None):
         """
-        Redraw the display: a title line and an optional detail line.
+        Redraw the display: a title line, an optional detail line and an
+        optional foot line (a small context line such as "since 9:41P").
         Never raises - a display fault must not touch the button loop.
         """
         if not self.ok or self.buf is None:
@@ -94,21 +96,26 @@ class Display:
             h = (self.header or "")[:cap]
             t = (title or "")[:cap]
             d = (detail or "")[:cap]
-            if (h, t, d) == self.last:
+            f = (foot or "")[:cap]
+            if (h, t, d, f) == self.last:
                 # Nothing changed: skip the ~1 KB I2C transfer (the encoder
                 # path redraws on every poll, so this matters).
                 return
             self.buf.fill(0)
             if self.height >= 64:
                 # 8-row panel (128x64): scale 1 (16 chars/line), centred.
-                # (Scale 2 would only fit 8 chars per line.)
+                # (Scale 2 would only fit 8 chars per line.) The foot line is
+                # the spare 4th line under detail (128x32 panels have no room).
                 if h:
                     self.buf.text(h, 0, 0, 1)
                 self.buf.text(t, 0, 20, 1)
                 if d:
                     self.buf.text(d, 0, 36, 1)
+                if f:
+                    self.buf.text(f, 0, 48, 1)
             else:
-                # 4-row panel: header at the top, then title/detail.
+                # 4-row panel: header at the top, then title/detail. No foot
+                # line - all four rows are already used.
                 y = 0
                 if h:
                     self.buf.text(h, 0, 0, 1)
@@ -123,7 +130,7 @@ class Display:
                 # Panel is powered off: keep the framebuffer current but skip
                 # the I2C transfer. wake() pushes it when the screen comes back.
                 self.dirty = True
-            self.last = (h, t, d)
+            self.last = (h, t, d, f)
         except Exception:
             # Display stopped answering (I2C timeout, loose wire, ...): stop
             # trying so the app keeps running, same as if none was fitted.
@@ -143,9 +150,9 @@ class Display:
             return
         self.header = header
         if self.last:
-            # Keep the title/detail currently on screen; text() re-renders
+            # Keep the title/detail/foot currently on screen; text() re-renders
             # them together with the new header (and honours the sleep state).
-            self.text(self.last[1], self.last[2])
+            self.text(self.last[1], self.last[2], self.last[3])
 
     def sleep(self):
         """
