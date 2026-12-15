@@ -1,6 +1,7 @@
 from lib.pin import (create_button, button_is_pressed, led_on, led_acknowledge,
                      led_signal_success, led_signal_failure, led_flash_not_ready,
-                     led_flash_forever, create_encoder, led_nudge, Debounced)
+                     led_flash_forever, create_encoder, led_nudge, Debounced,
+                     set_keepalive_load)
 from lib.encoder import Encoder
 import time
 import ntptime
@@ -386,6 +387,18 @@ HEARTBEAT_MS = 30000
 # instantly. A press while the panel is off only wakes it - it is consumed,
 # not acted on - so a "is it still on?" tap can never start a timer.
 DISPLAY_OFF_MS = 5 * 60 * 1000
+# Power-bank keepalive (OPTIONAL external hardware - see wiring.md): most USB
+# power banks switch off after 30 s - 2 min below ~50-150 mA, and this device
+# idles under that. When KEEPALIVE_ON_MS pulses (GP16 -> external MOSFET ->
+# 20 ohm across VBUS-GND) recur every KEEPALIVE_INTERVAL_MS (start-to-start),
+# the bank sees ~250 mA extra load and resets its idle timer. Average cost is
+# only ~25 mA. Tune both constants against the actual bank: some banks sample
+# current briefly (a longer pulse registers better), others average it.
+# Harmless with no dongle fitted (GP16 just toggles unconnected) - set False
+# to disable entirely, e.g. when running from a mains adapter.
+POWER_BANK_KEEPALIVE = True
+KEEPALIVE_INTERVAL_MS = 20 * 1000
+KEEPALIVE_ON_MS = 2 * 1000
 
 
 # --- Timer awareness (display) ------------------------------------------------
@@ -713,9 +726,30 @@ def button_pressed():
     last_timer_poll = time.ticks_ms()
     last_action_ts = 0       # skip the timer poll right after a press
     last_activity_ts = time.ticks_ms()  # last button/encoder input (display timeout)
+    keepalive_on = False             # power-bank keepalive load currently on?
+    keepalive_until = 0              # tick when the current pulse ends
+    # First pulse shortly after the loop starts (boot itself took ~seconds),
+    # then one every KEEPALIVE_INTERVAL_MS start-to-start.
+    next_keepalive_ts = time.ticks_add(time.ticks_ms(), 5000)
 
     while True:
         now = time.ticks_ms()
+        # --- Power-bank keepalive pulse (optional external load) -------------
+        # Non-blocking ticks scheduling - never time.sleep() here, or buttons
+        # would freeze. If an API call blocks the loop past a pulse's end, the
+        # load simply stays on a little longer (the dongle resistor is rated
+        # for continuous duty) and the next pulse is correspondingly delayed.
+        if POWER_BANK_KEEPALIVE:
+            if keepalive_on:
+                if time.ticks_diff(now, keepalive_until) >= 0:
+                    set_keepalive_load(False)
+                    keepalive_on = False
+                    next_keepalive_ts = time.ticks_add(
+                        now, KEEPALIVE_INTERVAL_MS - KEEPALIVE_ON_MS)
+            elif time.ticks_diff(now, next_keepalive_ts) >= 0:
+                set_keepalive_load(True)
+                keepalive_on = True
+                keepalive_until = time.ticks_add(now, KEEPALIVE_ON_MS)
         # Clock header: recomputed once per minute (not every loop pass), and
         # cleared entirely once the last successful sync is 24 h old - the Pico
         # has no battery-backed RTC, so an old time must not look current.
