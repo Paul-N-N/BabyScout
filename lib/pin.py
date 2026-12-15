@@ -21,9 +21,33 @@ _status_led = Pin("LED", Pin.OUT)
 _status_led.off()
 
 
+# --- Power-bank keepalive load (optional external hardware) ------------------
+# Many USB power banks auto-off after 30 s - 2 min when the load drops below
+# ~50-150 mA, and a Pico W idles under that. GP16 (header pin 21, free in this
+# build) drives a logic-level MOSFET in an inline USB dongle that switches a
+# 20 ohm resistor across VBUS-GND for short pulses, drawing ~250 mA extra and
+# resetting the bank's idle timer. See wiring.md ("Power-bank keepalive").
+# The pin is driven LOW here (load off) the moment the module loads; the
+# dongle's external 10k pulldown keeps the MOSFET off before firmware runs.
+# With no dongle fitted the pin is simply unconnected: harmless.
+_keepalive = Pin(16, Pin.OUT)
+_keepalive.off()
+
+
 def led_on():
     """Turn the status LED solid on (system healthy / connected)."""
     _status_led.on()
+
+
+def set_keepalive_load(enabled):
+    """
+    Switch the optional power-bank keepalive load (see _keepalive above).
+    True = load on (dongle draws ~250 mA extra), False = off (the default).
+    """
+    if enabled:
+        _keepalive.on()
+    else:
+        _keepalive.off()
 
 
 def led_acknowledge():

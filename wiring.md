@@ -54,7 +54,7 @@ column reads pins 1→20 top to bottom and the right column pins 40→21.)
         │ 17   GP13      (free)                   24   GP18      ─── EC11 B   │
         │ 18   GND       (common)                 23   GND       (common)     │
         │ 19   GP14      ─── OLED SDA             22   GP17      ─── EC11 A   │
-        │ 20   GP15      ─── OLED SCL             21   GP16      (free)       │
+        │ 20   GP15      ─── OLED SCL             21   GP16      (keepalive)  │
         └─────────────────────────────────────────────────────────────────────┘
 
   Every button's second wire, the EC11 GND and the OLED GND share one GND
@@ -125,14 +125,47 @@ pull-ups + regulator: no external parts needed.
 - Do NOT connect VCC to VBUS (40), and do not back-power the 3V3(OUT) pin;
   leave 3V3_EN (37) unconnected
 
+### Power-bank keepalive (optional dongle)
+
+Most USB power banks switch off after 30 s – 2 min below ~50–150 mA, and the
+Pico W idles under that. If you need battery operation, an inline USB dongle
+can pulse a dummy load to keep the bank awake. Firmware drives **GP16 (pin
+21)** with short non-blocking pulses (`POWER_BANK_KEEPALIVE`,
+`KEEPALIVE_INTERVAL_MS`, `KEEPALIVE_ON_MS` in `main.py`); with no dongle
+fitted GP16 simply toggles unconnected — harmless.
+
+Dongle parts: logic-level N-MOSFET (IRLZ44N through-hole, or AO3400A SMD),
+**20 Ω 3 W** power resistor, 100 Ω gate resistor, 10 kΩ gate pulldown (keeps
+the load off before firmware runs), in a small **ventilated** box spliced
+inline in the USB cable — *not* inside the Scout enclosure (the resistor
+dissipates 1.25 W during each pulse and needs airflow; keep it off plastic
+surfaces and cable insulation). All four USB conductors pass straight
+through (D+/D− intact, so the serial console still works); the load branches
+across the 5 V/GND pair:
+
+```
+5V ──[20Ω 3W]── Drain ── IRLZ44N
+                    Gate ──[100Ω]── GP16 (pin 21)
+                    Source ──┬── GND (USB ground, shared with the Pico)
+                          [10kΩ]
+Gate pin numbers (IRLZ44N, TO-220 front): Gate-Drain-Source left-to-right.
+Never drive the 20 Ω resistor from a GPIO directly (~250 mA vs the ~12 mA
+pin limit) — the MOSFET does the switching.
+
+Tune `KEEPALIVE_ON_MS` / `KEEPALIVE_INTERVAL_MS` against your bank (start
+2 s every 20 s): banks differ in whether they sample current briefly or
+average it. The resistor is rated for continuous duty as a worst case (e.g.
+the loop momentarily blocked in a network call during a pulse).
+
 ## 5) Reserved / do-not-touch pins
 
 - **GP23–GP25, GP29** — CYW43 WiFi radio (internal; not on the header).
   Never wire anything here.
 - **VBUS (40), VSYS (39), 3V3_EN (37), ADC_VREF (35), RUN (30)** — system
   pins, leave alone.
-- **Free for future use:** GP0, GP1, GP11, GP12, GP13, GP16, GP20, GP21,
-  GP22, and GP26/GP27/GP28 (these are also ADC0/1/2).
+- **Free for future use:** GP0, GP1, GP11, GP12, GP13, GP20, GP21, GP22,
+  and GP26/GP27/GP28 (these are also ADC0/1/2). GP16 is the optional
+  power-bank keepalive output (see "Power-bank keepalive" above).
 - The status LED is the **onboard** LED of the CYW43 radio itself (its
   WL_GPIO0 pin — MicroPython exposes it as `Pin("LED")` / `Pin("WL_GPIO0")`).
   It is not a header pin, so it can't clash with any of the wiring above —

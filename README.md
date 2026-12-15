@@ -149,6 +149,13 @@ your port with `PORT=...` in the commands.
    and resets the Pico. Use `make verify PORT=COM6` to check an existing device
    without changing it.
 
+**Power bank operation (optional):** most USB power banks auto-off below
+~50–150 mA, and this device idles under that. An optional inline USB dongle
+(MOSFET + 20 Ω resistor across 5 V/GND, driven by GP16) lets the firmware
+pulse a ~250 mA dummy load every ~20 s to keep the bank awake — see
+*Power-bank keepalive* in `wiring.md`; disable it with
+`POWER_BANK_KEEPALIVE = False` when running from a mains adapter.
+
 ### Linux / macOS
 
 `python.exe` is the WSL bridge to the Windows Python that owns the COM port.
