@@ -13,7 +13,7 @@ jobs:
       - name: Validate Conventional Commits in range
         run: |
           set -e
-          if [ -n "${{ github.base_ref }}" ]; then
+          if [ "${{ github.event_name }}" = "pull_request" ] && [ -n "${{ github.base_ref }}" ]; then
             git fetch origin "${{ github.base_ref }}"
             RANGE="origin/${{ github.base_ref }}..HEAD"
           else

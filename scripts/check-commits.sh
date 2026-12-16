@@ -2,6 +2,10 @@
 # Usage: scripts/check-commits.sh <git-range>   e.g. origin/main..HEAD
 set -u
 range=${1:?usage: check-commits.sh <git-range>}
+# "HEAD" alone would scan all of history; mean just the tip commit.
+if [ "$range" = "HEAD" ] && git rev-parse -q --verify HEAD~1 >/dev/null 2>&1; then
+  range="HEAD~1..HEAD"
+fi
 fail=0
 while IFS= read -r subject; do
   [ -z "$subject" ] && continue
