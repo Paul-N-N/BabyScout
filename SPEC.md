@@ -1,0 +1,26 @@
+# Spec — baby-scout (private fork)
+
+Living spec (PRD+SRS in one): the source of truth agents and humans
+build against. Update it in the same change as any behaviour change.
+
+## Vision
+A bench-hardened fork of BabyScout for home use: 9-button + EC11 input, OLED feedback, power-bank keepalive, honest clock and volume persistence.
+
+## Users & success
+Household users (one hand, half asleep) and the maintainer flashing/configuring it. Success = timer start/stop is one-press reliable, state survives reboots, display never lies about time.
+
+## Capabilities
+- Button/encoder input incl. press-vs-hold semantics and wake behavior
+- OLED rendering (timers, clock, since/at timestamps)
+- BabyBuddy sync over Wi-Fi with idle self-recovery
+- Optional power-bank keepalive pulsed load
+
+## Stack
+Raspberry Pi Pico W + MicroPython firmware, host-side pytest with hardware mocks, 3D-printed enclosure (upstream design).
+
+## Constraints & boundaries
+- No credentials in git (secrets.json gitignored, template only)
+- Upstream attribution/license preserved; fork differences documented in README
+
+## Success criteria
+- Host tests green; on-device flash verified and noted; wiring.md matches code pins

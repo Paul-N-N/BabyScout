@@ -1,0 +1,44 @@
+# Agent instructions — baby-scout (private fork)
+
+Hardened fork of the upstream BabyScout Pico W baby-tracking keypad: more buttons, EC11 encoder, OLED display, reliability fixes. Upstream attribution stays intact; this fork's changes are documented in README differences.
+
+## Commands
+- Host tests: `python3 -m pytest tests/ -q` (firmware runs on Pico W/MicroPython; tests mock hardware)
+- Deploy: flash via serial (see README Setup) — hardware step, ask-first territory
+
+## Testing
+Host pytest suite must pass; on-device verification is manual (document in commit/PR what was flashed and observed).
+
+## Project structure
+- `firmware/` + root modules — device code (MicroPython); `tests/` — host-side unit tests
+- `wiring.md` — pinout/diagram source of truth; `README.md` — fork differences + setup
+- `secrets.json.template` — config template (real secrets.json is gitignored)
+
+## Code style
+Match upstream code style; keep hardware constants in one config place; every wiring change updates `wiring.md` in the same commit. Conventional commits for all fork work (hook + CI enforce).
+
+## Git workflow & boundaries (harness)
+
+- **Commits:** [Conventional Commits](https://www.conventionalcommits.org/)
+  `type(scope): imperative summary` — types: `feat fix docs style refactor
+  perf test build ci chore revert`. Enable the gate once per clone:
+  `git config core.hooksPath .githooks`. CI (`commit-check` workflow)
+  re-validates every PR/push range; merge commits are exempt.
+- Fork of MikeSchapp/BabyScout: keep upstream history/attribution; rebase onto upstream deliberately, never rewrite upstream commits.
+- **Specs before code:** behavioural changes update the spec first
+  (see `SPEC.md`); implementation follows in small, reviewable commits.
+
+### ✅ Always
+- Run the repo's tests/build before declaring done; keep diffs scoped to one concern
+- Update docs/spec in the same change when behaviour changes
+
+### ⚠️ Ask first
+- New dependencies, CI changes, schema or infrastructure changes, force-pushes
+- Pin reassignments or power-path changes (bench safety), upstream rebases
+
+### 🚫 Never
+- Commit secrets, tokens, real `.env` values, or personal data
+- Commit `secrets.json`, Wi-Fi/BabyBuddy credentials, or device-specific endpoints
+- Flash firmware to the physical device without explicit go-ahead
+- Edit generated/vendor directories by hand
+- Delete or skip a failing test to make CI pass
