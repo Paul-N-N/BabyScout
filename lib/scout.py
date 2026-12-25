@@ -18,6 +18,19 @@ CONNECT_TIMEOUT = 5
 ACTION_TIMEOUT = 15
 
 
+class ApiError(ValueError):
+    """
+    BabyBuddy (or something in front of it) answered, but not usefully.
+
+    code: the HTTP status, so callers can tell 4xx (don't retry) from 5xx.
+    A subclass on purpose: MicroPython cannot set attributes on built-in
+    exceptions (ValueError().code = 400 raises AttributeError), CPython can.
+    """
+    def __init__(self, message, code=None):
+        super().__init__(message)
+        self.code = code
+
+
 class Scout:
     """
     Object for handling interactions with BabyBuddy Instance
@@ -126,11 +139,12 @@ class Scout:
                 send_api_request(self.base_url, activity, data=end_data)
         except Exception as e:
             code = getattr(e, "code", None)
-            if code is not None and 400 <= code < 500:
+            if code == 400:
                 # Rejected (typically 400 'Duration too long'): this timer was
                 # left running far too long and can never be recorded. Clear it
                 # so the next press starts fresh, then re-raise so the caller
-                # shows a clear (non-retrying) failure.
+                # shows a clear (non-retrying) failure. Only 400: a 401/403/429
+                # says nothing about the timer, so it must not be deleted.
                 cleared = 0
                 for timer in matching:
                     try:
@@ -365,7 +379,7 @@ def _parse_json_response(response, url):
     """
     Parse a BabyBuddy response as JSON. A non-JSON body (an HTML error page, a
     Cloudflare/origin error, a captive-portal or WAF block ...) is reported with
-    the HTTP status and a body snippet so the cause is obvious, then ValueError
+    the HTTP status and a body snippet so the cause is obvious, then ApiError
     is raised (the wait-loop treats it as "not ready yet" and keeps retrying).
     """
     body = response.content
@@ -387,17 +401,19 @@ def _parse_json_response(response, url):
         else:
             detail = "HTTP " + str(s) + " (unexpected status) from " + url
         snippet = (body or b"")[:200]
-        error = ValueError(detail + " from " + url + " Body[:200]=" + repr(snippet))
-        error.code = s  # callers use this to tell 4xx (don't retry) from 5xx (retry)
-        raise error
+        raise ApiError(detail + " from " + url + " Body[:200]=" + repr(snippet), code=s)
+
+    # 204 No Content (a successful DELETE) has no body to parse.
+    if status == 204:
+        return None
 
     # 2xx (or unknown status) but the body is still not valid JSON.
     try:
         return json.loads(body)
     except (ValueError, TypeError):
         snippet = (body or b"")[:200]
-        raise ValueError("HTTP " + str(status) + " from " + url +
-                         " but body is not JSON: " + repr(snippet))
+        raise ApiError("HTTP " + str(status) + " from " + url +
+                       " but body is not JSON: " + repr(snippet), code=status)
 
 
 def send_api_request(base_url, path, headers=None, data=None, timeout=ACTION_TIMEOUT, method=None):

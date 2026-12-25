@@ -69,7 +69,43 @@ def test_stop_stops_every_duplicate(monkeypatch):
     assert [payload["timer"] for payload in sent] == [5, 6]
 
 
-def test_4xx_clears_the_stale_timer(monkeypatch):
+class Response:
+    def __init__(self, status_code, content=b""):
+        self.status_code = status_code
+        self.content = content
+
+
+@pytest.mark.parametrize("status", [400, 401, 404, 502])
+def test_http_errors_carry_their_code_on_micropython(status):
+    with pytest.raises(scout.ApiError) as caught:
+        scout._parse_json_response(Response(status, b"{}"), "http://x/")
+
+    assert caught.value.code == status
+    # MicroPython cannot set attributes on a built-in exception instance, so
+    # it must be our own subclass (CPython would not notice the difference).
+    assert type(caught.value) is not ValueError
+
+
+def test_no_content_is_success():
+    assert scout._parse_json_response(Response(204), "http://x/") is None
+
+
+@pytest.mark.parametrize("code", [401, 403, 429])
+def test_other_4xx_keeps_the_running_timer(monkeypatch, code):
+    s = FakeScout([timer(5)])
+
+    def fake_request(*args, **kwargs):
+        raise HttpError(code)
+
+    monkeypatch.setattr(scout, "send_api_request", fake_request)
+
+    with pytest.raises(HttpError):
+        s.resolve_timers(1, "sleep", label="Sleep")
+
+    assert s.timers == [timer(5)]
+
+
+def test_400_clears_the_stale_timer(monkeypatch):
     s = FakeScout([timer(5)])
 
     def fake_request(*args, **kwargs):
