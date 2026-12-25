@@ -331,9 +331,10 @@ ENCODER_B_PIN = 18
 ENCODER_SW_PIN = 19
 enc_a, enc_b, enc_sw = create_encoder(ENCODER_A_PIN, ENCODER_B_PIN, ENCODER_SW_PIN)
 
-# Polling quadrature decoder (lib/encoder.py: 2-sample bounce stability,
-# one detent per full A/B cycle). poll() returns signed detents per call.
+# Interrupt-driven quadrature decoder (lib/encoder.py), so no click is lost
+# while the loop is busy. poll() returns the signed clicks since the last call.
 enc = Encoder(enc_a, enc_b)
+enc.attach(enc_a.IRQ_RISING | enc_a.IRQ_FALLING)
 
 
 def breast_pump_action():
@@ -834,16 +835,16 @@ def button_pressed():
             wake_display()
             # Reversal: on this wiring a positive decode is a counter-clockwise
             # turn, so invert the sign to make CLOCKWISE = increase volume.
-            # Apply ALL steps first, then give ONE nudge: led_nudge() sleeps
-            # 50 ms, so a per-detent blip would block polling mid-flick and
-            # lose steps on a fast turn.
+            # Apply ALL steps, then show the value BEFORE the nudge:
+            # led_nudge() sleeps 50 ms, which would delay the screen. (Clicks
+            # made meanwhile are still counted, by interrupt.)
             delta = -1 if enc_steps > 0 else 1
             for _ in range(abs(enc_steps)):
                 pump_volume_step(delta)
             last_step_ts = time.ticks_ms()
             vol_log_pending = True
-            led_nudge()  # quick blip: "knob registered"
             note("Pump Volume", str(pump_volume) + " ml")
+            led_nudge()  # quick blip: "knob registered"
 
         # Once the knob has been still long enough, save the selected volume.
         # Only when the value actually changed (so a turn-and-reverse back to
@@ -991,12 +992,8 @@ def button_pressed():
 
         # Pace the idle poll (no button pressed) so we don't spin at 100% CPU /
         # drain battery; ~100 Hz is far more than enough for button debounce.
-        # While the knob is actively moving (last 300 ms), poll faster (~500 Hz)
-        # so a fast flick does not outrun the quadrature decoder; after it
-        # stops, relax back to 100 Hz for the (up to 2 s) save window.
-        knob_moving = (vol_log_pending
-                       and time.ticks_diff(time.ticks_ms(), last_step_ts) < 300)
-        time.sleep(0.002 if knob_moving else 0.01)
+        # The knob does not depend on this rate: interrupts count its clicks.
+        time.sleep(0.01)
 
 
 # Begin button checking loop

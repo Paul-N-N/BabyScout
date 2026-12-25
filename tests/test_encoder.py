@@ -1,58 +1,103 @@
+import pytest
+
 from lib.encoder import Encoder
 
 
 class FakePin:
-    def __init__(self, value=0):
+    """A pin that fires its interrupt handler on every change, like the Pico."""
+
+    def __init__(self, value=1):
         self._value = value
+        self.handler = None
 
     def value(self):
         return self._value
 
+    def irq(self, handler, trigger, hard):
+        self.handler = handler
+
     def set(self, value):
+        changed = value != self._value
         self._value = value
+        if changed and self.handler:
+            self.handler(self)
+
+
+# One click, starting and ending at rest (both contacts open = 1, 1).
+FORWARD = [(0, 1), (0, 0), (1, 0), (1, 1)]
+REVERSE = [(1, 0), (0, 0), (0, 1), (1, 1)]
+
+
+def make(**kwargs):
+    a, b = FakePin(), FakePin()
+    enc = Encoder(a, b, **kwargs)
+    enc.attach(trigger=None)
+    return a, b, enc
 
 
 def turn(a, b, states):
-    """Feed A/B states; each state needs 2 polls (2-sample stability)."""
-    enc = Encoder(a, b)
-    steps = 0
     for state in states:
         a.set(state[0])
         b.set(state[1])
-        enc.poll()          # first sample: state seen once
-        steps += enc.poll()  # second sample: accepted
-    return steps
-
-
-FORWARD = [(1, 0), (1, 1), (0, 1), (0, 0)]
-REVERSE = [(0, 1), (1, 1), (1, 0), (0, 0)]
 
 
 def test_one_detent_forward():
-    assert turn(FakePin(0), FakePin(0), FORWARD) == 1
+    a, b, enc = make()
+    turn(a, b, FORWARD)
+    assert enc.poll() == 1
+    assert enc.poll() == 0
 
 
 def test_one_detent_reverse():
-    assert turn(FakePin(0), FakePin(0), REVERSE) == -1
+    a, b, enc = make()
+    turn(a, b, REVERSE)
+    assert enc.poll() == -1
 
 
-def test_multiple_detents_accumulate():
-    assert turn(FakePin(0), FakePin(0), FORWARD * 3) == 3
-    assert turn(FakePin(0), FakePin(0), REVERSE * 2) == -2
+def test_clicks_between_polls_are_all_counted():
+    a, b, enc = make()
+    turn(a, b, FORWARD * 7)
+    assert enc.poll() == 7
+    turn(a, b, REVERSE * 2)
+    assert enc.poll() == -2
 
 
-def test_two_bit_jump_is_ignored():
-    # (0,0) -> (1,1) skips a state: a missed transition, not a valid step.
-    assert turn(FakePin(0), FakePin(0), [(1, 1)]) == 0
+def test_bounce_on_every_contact_change_counts_once():
+    a, b, enc = make()
+    for state in FORWARD:
+        before = (a.value(), b.value())
+        turn(a, b, [state, before, state, before, state])
+    assert enc.poll() == 1
 
 
-def test_bounce_does_not_register():
-    a, b = FakePin(0), FakePin(0)
-    enc = Encoder(a, b)
-    a.set(1)
-    b.set(0)
-    assert enc.poll() == 0  # seen once - not stable yet
-    a.set(0)
-    b.set(0)
-    assert enc.poll() == 0  # back to the previous state before acceptance
+def test_turning_back_mid_click_cancels():
+    a, b, enc = make()
+    turn(a, b, [(0, 1), (0, 0), (0, 1), (1, 1)])
     assert enc.poll() == 0
+
+
+@pytest.mark.parametrize("missed", [0, 1, 2])
+def test_a_missed_transition_does_not_lose_the_click(missed):
+    # The handler only sees the pins after both changed (a 2-bit jump).
+    a, b = FakePin(), FakePin()
+    enc = Encoder(a, b)
+    for index, (a_value, b_value) in enumerate(FORWARD):
+        a.set(a_value)
+        b.set(b_value)
+        if index != missed:
+            enc._edge()
+    assert enc.poll() == 1
+    # ... and the next click is unaffected.
+    for a_value, b_value in FORWARD:
+        a.set(a_value)
+        b.set(b_value)
+        enc._edge()
+    assert enc.poll() == 1
+
+
+def test_two_clicks_per_cycle_knob():
+    a, b, enc = make(per_detent=2)
+    turn(a, b, FORWARD)
+    assert enc.poll() == 2
+    turn(a, b, REVERSE)
+    assert enc.poll() == -2
