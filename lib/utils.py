@@ -129,24 +129,28 @@ def _days_from_civil(year, month, day):
 
 def iso_to_epoch(value):
     """
-    BabyBuddy's ISO-8601 UTC timestamps ("2026-10-31T22:10:00.123456Z")
-    to Unix epoch seconds, or None when not parseable. Only the Z (UTC)
-    form is supported - that is what the API sends.
+    BabyBuddy's ISO-8601 timestamps to Unix epoch seconds, or None when not
+    parseable. The API uses the server's or user's time zone, so both
+    "2026-10-31T22:10:00.123456Z" and "2026-10-31T15:10:00-07:00" occur.
     """
     if not isinstance(value, str) or "T" not in value:
         return None
     try:
         date_part, time_part = value.split("T", 1)
         year, month, day = [int(part) for part in date_part.split("-")]
+        offset = 0
         if time_part.endswith("Z"):
             time_part = time_part[:-1]
-        elif "+" in time_part:
-            return None  # non-UTC offsets are not supported
+        elif time_part[-6] in "+-":
+            offset = int(time_part[-5:-3]) * 3600 + int(time_part[-2:]) * 60
+            if time_part[-6] == "-":
+                offset = -offset
+            time_part = time_part[:-6]
         if "." in time_part:
             time_part = time_part.split(".", 1)[0]
         hour, minute, second = [int(part) for part in time_part.split(":")]
         return (_days_from_civil(year, month, day) * 86400
-                + hour * 3600 + minute * 60 + second)
+                + hour * 3600 + minute * 60 + second - offset)
     except Exception:
         return None
 

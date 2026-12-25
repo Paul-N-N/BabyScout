@@ -65,10 +65,14 @@ def test_iso_to_epoch_parses_babybuddy_timestamps():
     # Leap-year day count.
     assert (utils.iso_to_epoch("2024-02-29T23:59:59Z")
             == calendar.timegm((2024, 2, 29, 23, 59, 59, 0, 0, 0)))
+    # Offsets: the API sends the server's local time.
+    expected = calendar.timegm((2026, 12, 25, 17, 0, 0))
+    assert utils.iso_to_epoch("2026-12-25T09:00:00-08:00") == expected
+    assert utils.iso_to_epoch("2026-12-25T09:00:00.123456-08:00") == expected
+    assert utils.iso_to_epoch("2026-12-25T22:30:00+05:30") == expected
     # Unparseable / unsupported forms -> None (never raises).
     assert utils.iso_to_epoch("garbage") is None
     assert utils.iso_to_epoch("2026-10-31 22:10:00Z") is None
-    assert utils.iso_to_epoch("2026-03-08T10:00:00+05:00") is None
     assert utils.iso_to_epoch(None) is None
     assert utils.iso_to_epoch(12345) is None
 
