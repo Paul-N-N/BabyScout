@@ -10,7 +10,7 @@ import uos as os
 from lib.utils import (retrieve_auth_variables, join_path, auth_variables_valid,
                        partial, log, fmt_duration, fmt_clock, fmt_time, iso_to_epoch)
 from picoconnection import PicoConnection
-from lib.scout import connect_to_baby_buddy
+from lib.scout import connect_to_baby_buddy, error_reason
 
 APP_VERSION = "2.1"
 
@@ -111,7 +111,9 @@ def ensure_wifi(rescan=False):
         if not _wifi_ok_reported:
             log("WiFi OK " + str(pico_connection.wlan.ifconfig()))
             _wifi_ok_reported = True
-        display.text("WiFi", pico_connection.wlan.ifconfig()[0])
+            # Only on a new join: redrawing it every retry would hide the real
+            # reason (e.g. "Access blocked") behind a WiFi screen.
+            display.text("WiFi", pico_connection.wlan.ifconfig()[0])
         return True
     _wifi_ok_reported = False
     display.text("WiFi", "scanning...")
@@ -278,17 +280,19 @@ def wait_for_babybuddy():
     the dark gaps short instead of one long pause.
     """
     global _wifi_rounds_failed
+    reason = None  # why the last round failed; stays on screen while retrying
     while True:
         # Visible main-thread blink, left OFF (never rests solid-on = "ready").
         led_flash_not_ready(count=4)
         if not ensure_wifi():
             log("Waiting for WiFi...")
             _wifi_rounds_failed += 1
-            display.text("Waiting...", "no WiFi yet")
+            display.text("Waiting...", "No WiFi")
+            reason = None
             time.sleep(0.5)
             continue
         _wifi_rounds_failed = 0
-        display.text("Waiting...", "BabyBuddy...")
+        display.text("Waiting...", reason or "BabyBuddy...")
         if clock_due():
             sync_clock()
         try:
@@ -302,7 +306,8 @@ def wait_for_babybuddy():
             # crash the boot. KeyboardInterrupt is NOT an Exception, so Ctrl+C
             # still works.
             log("Waiting for BabyBuddy... (" + str(e) + ")")
-            display.text("Waiting...", str(e)[:16])
+            reason = error_reason(e)
+            display.text("Waiting...", reason)
             time.sleep(0.5)
         else:
             log("Connected to BabyBuddy - ready")
@@ -441,7 +446,7 @@ def wake_display():
         log("Display on")
 
 
-def note(title, detail=None, remember=False):
+def note(title, detail=None, remember=False, foot=None):
     """
     Show a status message and hold it for a few seconds, even while a running
     timer would otherwise repaint the screen every second.
@@ -449,12 +454,13 @@ def note(title, detail=None, remember=False):
     remember: also store the line as last_event so the home screen can show
         what just happened after the note expires (results only - transient
         "recording..." / "reconnecting..." lines do not).
+    foot: optional small 4th line (why an action failed).
     """
     global note_hold_until
     global last_event
     global last_event_at
     wake_display()
-    display.text(title, detail)
+    display.text(title, detail, foot)
     note_hold_until = time.ticks_ms() + 4000
     if remember:
         text = title if not detail else title + " " + detail
@@ -640,7 +646,7 @@ def _handle_action(action, label, timed=False, press_ts=None):
             log("NOT recorded - fix it in BabyBuddy, then press again.")
             if timed:
                 drop_timer_tracking()
-            note("FAILED", label, remember=True)
+            note("FAILED", label, remember=True, foot=error_reason(e))
             led_signal_failure()
             return
         log("Action failed (" + str(e) + ") - checking connection...")
@@ -648,6 +654,7 @@ def _handle_action(action, label, timed=False, press_ts=None):
         note("Retrying...", label)
         ok = False
         retry_result = None
+        reason = "No WiFi"  # unless the retry gets far enough to say otherwise
         try:
             # rescan=True: this is a recovery attempt, so don't trust the AP
             # list cached before the link dropped.
@@ -655,6 +662,7 @@ def _handle_action(action, label, timed=False, press_ts=None):
                 retry_result = action()
                 ok = True
         except Exception as e2:
+            reason = error_reason(e2)
             log("Retry also failed (" + str(e2) + ")")
         if ok:
             if isinstance(retry_result, dict) and "started" in retry_result:
@@ -663,8 +671,8 @@ def _handle_action(action, label, timed=False, press_ts=None):
                 note("Recorded", label, remember=True)
             led_signal_success()
         else:
-            log("NOT recorded - please log this in BabyBuddy manually.")
-            note("FAILED", label, remember=True)
+            log("NOT recorded (" + reason + ") - please log this in BabyBuddy manually.")
+            note("FAILED", label, remember=True, foot=reason)
             led_signal_failure()
 
 

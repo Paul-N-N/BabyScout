@@ -1,3 +1,5 @@
+import io
+
 import pytest
 
 from lib import scout
@@ -187,3 +189,72 @@ def test_base_url_gets_a_trailing_slash(monkeypatch):
 
     assert scout.Scout("http://babybuddy.test/api").base_url == "http://babybuddy.test/api/"
     assert scout.Scout("http://babybuddy.test/api/").base_url == "http://babybuddy.test/api/"
+
+
+ACCESS_PAGE = "<title>Sign in \u30fb Cloudflare Access</title>".encode()
+
+
+@pytest.mark.parametrize("status, body, reason", [
+    (200, ACCESS_PAGE, "Access blocked"),
+    (403, ACCESS_PAGE, "Access blocked"),
+    (200, b"<html>captive portal</html>", "Bad response"),
+    (302, b"", "Bad response"),
+    (401, b'{"detail":"Invalid token."}', "Bad BB token"),
+    (403, b'{"detail":"Invalid token."}', "Bad BB token"),
+    (403, b"<html>blocked</html>", "Rejected (403)"),
+    (400, b"{}", "Rejected (400)"),
+    (404, b"", "Rejected (404)"),
+    (502, b"<html>Bad gateway</html>", "BabyBuddy down"),
+    (530, None, "BabyBuddy down"),
+])
+def test_response_reasons(status, body, reason):
+    with pytest.raises(scout.ApiError) as caught:
+        scout._parse_json_response(Response(status, body), "http://x/")
+
+    assert scout.error_reason(caught.value) == reason
+    assert len(reason) <= 16
+
+
+@pytest.mark.parametrize("error, reason", [
+    (OSError(-2), "No DNS/network"),
+    (OSError(113), "No DNS/network"),
+    (OSError(110), "No reply"),
+    (OSError(104), "No reply"),
+    (OSError(), "No reply"),
+    (OSError(-30592, "MBEDTLS_ERR_SSL_FATAL_ALERT_MESSAGE"), "TLS error"),
+    (IndexError("No children setup in BabyBuddy"), "No children"),
+    (KeyError("results"), "Bad response"),
+    (MemoryError(), "Internal error"),
+])
+def test_exception_reasons(error, reason):
+    assert scout.error_reason(error) == reason
+    assert len(reason) <= 16
+
+
+def test_html_is_never_loaded_whole():
+    class HtmlResponse:
+        status_code = 200
+        headers = {"Content-Type": "text/html;charset=UTF-8"}
+        raw = io.BytesIO(ACCESS_PAGE + b"x" * 67000)
+
+        @property
+        def content(self):
+            raise MemoryError("67 KB does not fit a fragmented heap")
+
+    with pytest.raises(scout.ApiError) as caught:
+        scout._parse_json_response(HtmlResponse(), "http://x/")
+
+    assert scout.error_reason(caught.value) == "Access blocked"
+    assert HtmlResponse.raw.tell() == 1024
+
+
+def test_connect_keeps_the_real_reason(monkeypatch):
+    def blocked(*args, **kwargs):
+        return scout._parse_json_response(Response(200, ACCESS_PAGE), "http://x/")
+
+    monkeypatch.setattr(scout, "send_api_request", blocked)
+
+    with pytest.raises(OSError) as caught:
+        scout.connect_to_baby_buddy("http://x/", retries=1, delay=0)
+
+    assert scout.error_reason(caught.value) == "Access blocked"

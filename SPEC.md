@@ -13,6 +13,7 @@ Household users (one hand, half asleep) and the maintainer flashing/configuring 
 - Button/encoder input incl. press-vs-hold semantics and wake behavior
 - OLED rendering (timers, clock, since/at timestamps)
 - BabyBuddy sync over Wi-Fi with idle self-recovery
+- Failures name their real cause on the OLED (WiFi, network, Cloudflare Access, token, server); never a generic or misleading one
 - HTTP 4xx is never retried; only a 400 (e.g. `Duration too long`) clears the stale timer
 - Optional power-bank keepalive pulsed load
 

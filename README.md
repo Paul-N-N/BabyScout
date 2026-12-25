@@ -189,12 +189,32 @@ There is no CI; run `make check` before deploying.
 | Recorded | `Recorded` / `<label>` | success pattern |
 | Timer running | `<label>` / `45s` (live) / `since 9:41P` | solid on |
 | Timer ended | `<label>` / `ended 45s` | success pattern |
-| Rejected / unreachable | `FAILED` / `<label>` | failure pattern (ends dark) |
+| Not ready (WiFi is up) | `Waiting...` / `<reason>` | blinking while not ready |
+| Rejected / unreachable | `FAILED` / `<label>` / `<reason>` | failure pattern (ends dark) |
 | Home (after a result) | `<last event>` / `Pump <vol> ml` / `at 9:04P` | solid on |
 | WiFi down | `WiFi` / `reconnecting...` | blinking while not ready |
 | Idle for 5 minutes | panel off (even with a timer running) | solid on |
 | First press while panel off | wakes the panel only - press consumed, no action | solid on |
 | Any button/encoder input (panel on) | wakes instantly, then normal feedback | acknowledge blink |
+
+The `<reason>` line says what is actually wrong:
+
+- `No WiFi` — not joined to any configured network.
+- `No DNS/network` — on WiFi, but the BabyBuddy host can't be found or routed to.
+- `No reply` — connection refused, dropped or timed out.
+- `TLS error` — the HTTPS handshake failed.
+- `Access blocked` — Cloudflare Access is answering instead of BabyBuddy. Add
+  a service token to `AUTHORIZATION` in `secrets.json`, as
+  `CF-Access-Client-Id` and `CF-Access-Client-Secret`, and allow it with a
+  **Service Auth** policy. If it used to work, check the token's expiry.
+- `Bad BB token` — BabyBuddy rejected the `Authorization` token.
+- `BabyBuddy down` — HTTP 5xx from BabyBuddy or its tunnel.
+- `Rejected (<status>)` — any other HTTP 4xx, e.g. 404 for a wrong `BASE_URL`.
+- `Bad response` — an answer that isn't BabyBuddy's API.
+- `No children` — BabyBuddy works but has no child set up.
+- `Internal error` — anything else; the serial log has the detail.
+
+(128x32 panels have no room for the reason under `FAILED`.)
 
 The OLED is powered off after **5 minutes with no button/encoder input** (a
 running timer does not keep it on), to limit panel dimming (the display

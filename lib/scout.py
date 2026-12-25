@@ -26,9 +26,57 @@ class ApiError(ValueError):
     A subclass on purpose: MicroPython cannot set attributes on built-in
     exceptions (ValueError().code = 400 raises AttributeError), CPython can.
     """
-    def __init__(self, message, code=None):
+    def __init__(self, message, code=None, reason=None):
         super().__init__(message)
         self.code = code
+        self.reason = reason
+
+
+class ConnectError(OSError):
+    """BabyBuddy could not be reached; reason is the short text for the OLED."""
+    def __init__(self, message, reason):
+        super().__init__(message)
+        self.reason = reason
+
+
+def _response_reason(status, body):
+    """Short cause (max 16 chars, one OLED line) for an unusable response."""
+    body = body or b""
+    # Cloudflare Access answers for BabyBuddy: a sign-in page (HTTP 200 after
+    # the redirect) or, with only a Service Auth policy, a 403 page.
+    if b"Cloudflare Access" in body or b"cloudflareaccess.com" in body:
+        return "Access blocked"
+    if status is None or status < 400:
+        return "Bad response"
+    if status >= 500:
+        return "BabyBuddy down"
+    # Only BabyBuddy's own JSON says anything about the token; an HTML 403
+    # comes from something in front of it (e.g. a WAF).
+    if status in (401, 403) and body[:1] == b"{":
+        return "Bad BB token"
+    return "Rejected (" + str(status) + ")"
+
+
+def error_reason(error):
+    """Short cause (max 16 chars, one OLED line) for any request exception."""
+    reason = getattr(error, "reason", None)
+    if isinstance(reason, str):
+        return reason
+    if isinstance(error, OSError):
+        number = error.args[0] if error.args else None
+        if isinstance(number, int):
+            # lwIP reports DNS failures as small negatives (-2 = name not
+            # found) and mbedTLS its own errors as large ones (e.g. -30592).
+            if number < -255:
+                return "TLS error"
+            if number < 0 or number == 113:  # 113 = EHOSTUNREACH
+                return "No DNS/network"
+        return "No reply"
+    if isinstance(error, IndexError):
+        return "No children"  # next_child() on an empty BabyBuddy
+    if isinstance(error, (ValueError, KeyError)):
+        return "Bad response"
+    return "Internal error"
 
 
 class Scout:
@@ -354,9 +402,10 @@ def connect_to_baby_buddy(base_url, retries=5, delay=2):
     """
     Ensure that connectivity can be established to a BabyBuddy instance.
     Retries a bounded number of times to ride out transient failures or a slow
-    startup, then raises OSError so the caller can retry (rather than looping
+    startup, then raises ConnectError (an OSError) so the caller can retry (rather than looping
     forever here or crashing on a non-JSON response).
     """
+    reason = "No reply"
     for attempt in range(1, retries + 1):
         try:
             # Scout's default timeout is 5s (short), so this probe gives up
@@ -367,12 +416,26 @@ def connect_to_baby_buddy(base_url, retries=5, delay=2):
             # OSError: host unreachable / connection refused / timeout.
             # ValueError: a response came back but it wasn't valid JSON
             # (e.g. a captive-portal HTML page while BabyBuddy is down).
+            reason = error_reason(e)
             utils.log(f"Failed to connect to BabyBuddy (attempt {attempt}/{retries}): {e}")
             time.sleep(delay)
             continue
         utils.log("Connected to BabyBuddy")
         return baby_buddy
-    raise OSError("Failed to connect to BabyBuddy")
+    raise ConnectError("Failed to connect to BabyBuddy: " + reason, reason)
+
+
+def _read_body(response):
+    """
+    The response body; for HTML only the first 1 KB. HTML is never BabyBuddy's
+    API, its start is enough to identify it, and loading all of it can exhaust
+    a fragmented heap (the Cloudflare Access sign-in page is 67 KB).
+    """
+    headers = getattr(response, "headers", None) or {}
+    for name in headers:
+        if name.lower() == "content-type" and "text/html" in headers[name].lower():
+            return response.raw.read(1024)
+    return response.content
 
 
 def _parse_json_response(response, url):
@@ -382,7 +445,7 @@ def _parse_json_response(response, url):
     the HTTP status and a body snippet so the cause is obvious, then ApiError
     is raised (the wait-loop treats it as "not ready yet" and keeps retrying).
     """
-    body = response.content
+    body = _read_body(response)
     status = getattr(response, "status_code", None)
 
     # HTTP error (Cloudflare or the origin). Classify it so the operator knows
@@ -401,7 +464,8 @@ def _parse_json_response(response, url):
         else:
             detail = "HTTP " + str(s) + " (unexpected status) from " + url
         snippet = (body or b"")[:200]
-        raise ApiError(detail + " from " + url + " Body[:200]=" + repr(snippet), code=s)
+        raise ApiError(detail + " from " + url + " Body[:200]=" + repr(snippet), code=s,
+                       reason=_response_reason(s, body))
 
     # 204 No Content (a successful DELETE) has no body to parse.
     if status == 204:
@@ -413,7 +477,8 @@ def _parse_json_response(response, url):
     except (ValueError, TypeError):
         snippet = (body or b"")[:200]
         raise ApiError("HTTP " + str(status) + " from " + url +
-                       " but body is not JSON: " + repr(snippet), code=status)
+                       " but body is not JSON: " + repr(snippet), code=status,
+                       reason=_response_reason(status, body))
 
 
 def send_api_request(base_url, path, headers=None, data=None, timeout=ACTION_TIMEOUT, method=None):
