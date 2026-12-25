@@ -102,3 +102,14 @@ if "machine" not in sys.modules:
     machine.Pin = Pin
     machine.I2C = I2C
     sys.modules["machine"] = machine
+
+
+import pytest
+
+
+@pytest.fixture
+def sim(monkeypatch, tmp_path):
+    """The whole app on a simulated Pico (see tests/sim.py)."""
+    from sim import Sim
+
+    return Sim(monkeypatch, tmp_path)
