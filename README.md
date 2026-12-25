@@ -91,7 +91,8 @@ action (`SLEEP`, `WET`, ...) makes the pad self-explanatory at arm's reach.
 ## Repository layout
 
 ```
-main.py                 app entry point: boot, buttons, encoder, display, loop
+main.py                 entry point: starts app.py, restarts the Pico if it crashes
+app.py                  the app: boot, buttons, encoder, display, loop
 lib/scout.py            BabyBuddy API client + timer start/stop logic
 lib/utils.py            secrets loading/cache, logging, duration formatting
 lib/display.py          optional SSD1306 OLED (missing display is a no-op)
@@ -218,6 +219,8 @@ The `<reason>` line says what is actually wrong:
 - `Rejected (<status>)` — any other HTTP 4xx, e.g. 404 for a wrong `BASE_URL`.
 - `Bad response` — an answer that isn't BabyBuddy's API.
 - `No children` — BabyBuddy works but has no child set up.
+- `restarting...` (under `Crashed`) — an unexpected error; the Pico restarts
+  itself after 10 seconds. The serial log has the traceback.
 - `Internal error` — anything else; the serial log has the detail.
 
 (128x32 panels have no room for the reason under `FAILED`.)

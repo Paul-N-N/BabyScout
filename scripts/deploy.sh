@@ -22,7 +22,7 @@ if [ -z "${MPREMOTE:-}" ]; then
 fi
 
 FILES=(
-    main.py
+    app.py
     lib/__init__.py
     lib/display.py
     lib/encoder.py
@@ -32,6 +32,7 @@ FILES=(
     lib/timers.py
     lib/utils.py
     picoconnection/__init__.py
+    main.py
 )
 
 echo "Deploying to $PORT with: $MPREMOTE"

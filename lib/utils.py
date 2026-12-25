@@ -4,7 +4,9 @@ import time
 # Base for log timestamps. Relative to when this module first loaded (~ boot).
 # We use elapsed-since-boot (not wall-clock) so it works without NTP, and the
 # gap between two consecutive log lines is the true elapsed time between them.
-_boot_ticks = time.ticks_ms()
+# Accumulated between lines, because ticks_diff() is only valid for ~6 days.
+_last_ticks = time.ticks_ms()
+_uptime_ms = 0
 
 
 def log(msg):
@@ -13,7 +15,11 @@ def log(msg):
     "[12.3s] Waiting for BabyBuddy...". Relative (no NTP needed) and lets you
     read the real interval between events directly.
     """
-    ms = time.ticks_diff(time.ticks_ms(), _boot_ticks)
+    global _last_ticks, _uptime_ms
+    now = time.ticks_ms()
+    _uptime_ms += time.ticks_diff(now, _last_ticks)
+    _last_ticks = now
+    ms = _uptime_ms
     line = "[" + str(ms // 1000) + "." + str((ms // 100) % 10) + "s] " + str(msg)
     print(line)
 

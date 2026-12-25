@@ -12,7 +12,7 @@ PORT ?= COM6
 PYTHON ?= python3
 MPREMOTE ?= python.exe -m mpremote
 
-SOURCES = main.py lib/*.py picoconnection/__init__.py
+SOURCES = main.py app.py lib/*.py picoconnection/__init__.py
 
 .PHONY: test compile check deploy verify reset logs clean
 

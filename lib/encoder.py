@@ -1,5 +1,5 @@
 # Quadrature decode for an EC11 rotary encoder. Kept in its own module (no
-# hardware imports) so main.py and the bench test exercise the SAME code, and
+# hardware imports) so app.py and the bench test exercise the SAME code, and
 # the logic can be unit-tested on a PC with fake pins.
 #
 # Channel state is (A << 1) | B. A and B are 90 deg apart, so a valid

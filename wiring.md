@@ -1,7 +1,7 @@
 # BabyScout Pico 2 W — Complete Wiring Guide
 
 Everything in this file matches the deployed code exactly
-(`main.py`, `lib/pin.py`, `lib/display.py`).
+(`app.py`, `lib/pin.py`, `lib/display.py`).
 
 ## Control scheme
 
@@ -131,7 +131,7 @@ Most USB power banks switch off after 30 s – 2 min below ~50–150 mA, and the
 Pico W idles under that. If you need battery operation, an inline USB dongle
 can pulse a dummy load to keep the bank awake. Firmware drives **GP16 (pin
 21)** with short non-blocking pulses (`POWER_BANK_KEEPALIVE`,
-`KEEPALIVE_INTERVAL_MS`, `KEEPALIVE_ON_MS` in `main.py`); with no dongle
+`KEEPALIVE_INTERVAL_MS`, `KEEPALIVE_ON_MS` in `app.py`); with no dongle
 fitted GP16 simply toggles unconnected — harmless.
 
 Dongle parts: logic-level N-MOSFET (IRLZ44N through-hole, or AO3400A SMD),

@@ -160,3 +160,44 @@ def test_remaining_timer_is_shown_after_the_other_ends(sim):
     assert sim.lines[1] == "Sleep"
     assert sim.lines[2].startswith("1m 4")
     assert not sim.shown("from the app")
+
+
+# --- staying alive ------------------------------------------------------------
+
+HALF_WRAP = (1 << 29) + 1000  # ticks after about 6.2 days of uptime
+
+
+def test_undecodable_neighbour_ssid_is_ignored(sim):
+    sim.scan = [(b"caf\xe9",), (b"home",)]
+    assert sim.run(30) == "stopped"
+    assert "BabyScout ready" in sim.lines
+
+
+def test_failed_wifi_scan_is_retried(sim):
+    sim.scan_error = OSError(5)
+    sim.at(20, lambda: setattr(sim, "scan_error", None))
+    assert sim.run(60) == "stopped"
+    assert "BabyScout ready" in sim.lines
+
+
+def test_unexpected_crash_restarts_the_device(sim):
+    def crash():
+        raise RuntimeError("bug")
+    sim.at(30, crash)
+    assert sim.run(60) == "reset"
+    assert any("bug" in line for line in sim.log)
+    assert sim.shown("restarting", after=30)
+
+
+def test_display_still_sleeps_after_a_week(sim):
+    sim.start_ticks = HALF_WRAP
+    sim.run(400)
+    assert sim.display_on is False
+
+
+def test_wifi_recovery_still_works_after_a_week(sim):
+    sim.start_ticks = HALF_WRAP
+    sim.at(30, lambda: setattr(sim, "wifi", False))
+    sim.at(40, lambda: setattr(sim, "wifi", True))
+    sim.run(150)
+    assert ("get", "timers/") in sim.server.requests

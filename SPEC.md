@@ -19,6 +19,8 @@ Household users (one hand, half asleep) and the maintainer flashing/configuring 
 - A press is recorded at most once: after a lost reply, BabyBuddy is checked before anything is sent again; if it cannot be checked, the screen says `Not confirmed`
 - A feeding is saved with the button that started it, whichever feeding button stops it (phone-started: the button that stops it)
 - With several timers running, the display follows one until it ends, then the newest
+- Recovers without being unplugged: an unexpected crash is shown, then the Pico restarts; WiFi scan/join errors are retried
+- Works the same after weeks of uptime
 - Optional power-bank keepalive pulsed load
 
 ## Stack

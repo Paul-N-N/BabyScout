@@ -13,7 +13,7 @@ import time
 #   well under a second, so 15 s only matters when the network is stalled -
 #   and capping it makes a stuck request fail fast + clearly instead of
 #   hanging the whole device forever (the action retry + FAILED screen in
-#   main.py is the last-resort net).
+#   app.py is the last-resort net).
 CONNECT_TIMEOUT = 5
 ACTION_TIMEOUT = 15
 

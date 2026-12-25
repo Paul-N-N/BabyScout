@@ -25,8 +25,15 @@ class PicoConnection:
         # Ensure the radio is active and give it warmup seconds to settle
         # before associating. Associating too soon after (re)activation is a
         # common cause of CYW43_LINK_NONET (-2) on the Pico W / Pico 2 W: the
-        # radio "forgets" the SSIDs it saw during the earlier scan. main.py
+        # radio "forgets" the SSIDs it saw during the earlier scan. app.py
         # escalates this on each failed round (cold radios need longer).
+        try:
+            return self._connect(ssid, password, timeout, warmup)
+        except OSError as e:
+            print("WiFi connect failed: " + str(e))
+            return False
+
+    def _connect(self, ssid, password, timeout, warmup):
         self.wlan.active(True)
         time.sleep(warmup)
         self.wlan.connect(ssid, password)
@@ -66,9 +73,17 @@ class PicoConnection:
 
     def scan_access_points(self, verbose=True):
         nearby_access_point_list = []
-        nearby_access_points = self.wlan.scan()
+        try:
+            nearby_access_points = self.wlan.scan()
+        except OSError as e:
+            # Radio busy or not ready: same as seeing nothing, scan again later.
+            print("WiFi scan failed: " + str(e))
+            nearby_access_points = []
         for ssid in nearby_access_points:
-            nearby_access_point_list.append(ssid[0].decode("utf-8"))
+            try:
+                nearby_access_point_list.append(ssid[0].decode("utf-8"))
+            except UnicodeError:
+                pass  # a neighbour's name in another encoding; not ours
         # NOTE: do NOT toggle wlan.active(False) here - deactivating the radio
         # before connecting can leave the CYW43 in a bad state on the Pico W.
         while "" in nearby_access_point_list:
