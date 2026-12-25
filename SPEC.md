@@ -15,7 +15,10 @@ Household users (one hand, half asleep) and the maintainer flashing/configuring 
 - OLED rendering (timers, clock, since/at timestamps)
 - BabyBuddy sync over Wi-Fi with idle self-recovery
 - Failures name their real cause on the OLED (WiFi, network, Cloudflare Access, token, server); never a generic or misleading one
-- HTTP 4xx is never retried; only a 400 (e.g. `Duration too long`) clears the stale timer
+- HTTP 4xx is never retried. A running timer is cleared only when BabyBuddy says `Duration too long`, or when it duplicates a longer one just recorded; any other rejection keeps it
+- A press is recorded at most once: after a lost reply, BabyBuddy is checked before anything is sent again; if it cannot be checked, the screen says `Not confirmed`
+- A feeding is saved with the button that started it, whichever feeding button stops it (phone-started: the button that stops it)
+- With several timers running, the display follows one until it ends, then the newest
 - Optional power-bank keepalive pulsed load
 
 ## Stack

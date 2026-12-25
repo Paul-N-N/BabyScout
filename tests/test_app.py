@@ -21,3 +21,142 @@ def test_sleep_starts_and_stops(sim):
     assert [name for name, _ in sim.server.entries] == ["sleep"]
     assert sim.server.timers == []
     assert sim.lines[1:3] == ["Sleep", "ended 40s"]
+
+
+# --- entries must never be lost, duplicated or mislabelled --------------------
+
+OVERLAP = (400, b'{"non_field_errors":["Another entry intersects the specified time period."]}')
+TOO_LONG = (400, b'{"non_field_errors":["Duration too long."]}')
+
+
+def fail_first(sim, method, path, outcome, times=1):
+    """Make the first matching request(s) fail in the given way."""
+    left = [times]
+
+    def fault(m, p):
+        if m == method and p.startswith(path) and left[0]:
+            left[0] -= 1
+            return outcome
+    sim.server.fault = fault
+
+
+def test_overlap_keeps_the_running_timer(sim):
+    timer = sim.server.add_timer("sleep", age=3600)
+    fail_first(sim, "post", "sleep", OVERLAP)
+    sim.press("Sleep", 20)
+    sim.run(24)
+    assert sim.server.timers == [timer]
+    assert sim.shown("Overlaps entry", after=20)
+
+
+def test_too_long_clears_the_stale_timer(sim):
+    sim.server.add_timer("sleep", age=90000)
+    fail_first(sim, "post", "sleep", TOO_LONG)
+    sim.press("Sleep", 20)
+    sim.run(24)
+    assert sim.server.timers == []
+    assert sim.shown("Timer too long", after=20)
+
+
+def test_lost_reply_does_not_log_a_diaper_twice(sim):
+    fail_first(sim, "post", "changes", "lost")
+    sim.press("Wet Diaper", 20)
+    sim.run(60)
+    assert len(sim.server.changes) == 1
+    assert sim.shown("Recorded", after=20)
+
+
+def test_diaper_is_retried_when_it_did_not_arrive(sim):
+    fail_first(sim, "post", "changes", OSError(110))
+    sim.press("Wet Diaper", 20)
+    sim.run(60)
+    assert len(sim.server.changes) == 1
+    assert sim.shown("Recorded", after=20)
+
+
+def test_same_diaper_logged_earlier_is_not_mistaken_for_this_one(sim):
+    sim.press("Wet Diaper", 20)
+    sim.at(100, lambda: fail_first(sim, "post", "changes", OSError(110)))
+    sim.press("Wet Diaper", 110)
+    sim.run(150)
+    assert len(sim.server.changes) == 2
+
+
+def test_lost_diaper_reply_without_a_clock_is_not_resent(sim):
+    sim.ntp = False
+    fail_first(sim, "post", "changes", "lost")
+    sim.press("Wet Diaper", 20)
+    sim.run(60)
+    assert len(sim.server.changes) == 1
+    assert sim.shown("Check BabyBuddy", after=20)
+
+
+def test_lost_stop_reply_does_not_start_a_new_timer(sim):
+    # The stop arrives, but both its reply and the follow-up check are lost.
+    sim.server.add_timer("sleep", age=600)
+    outcomes = ["lost", OSError(110)]
+
+    def fault(method, path):
+        if sim.server.requests.count(("post", "sleep/")) and outcomes:
+            return outcomes.pop(0)
+    sim.server.fault = fault
+    sim.press("Sleep", 20)
+    sim.run(60)
+    assert [name for name, _ in sim.server.entries] == ["sleep"]
+    assert sim.server.timers == []
+    assert ("post", "timers/") not in sim.server.requests
+
+
+def test_feed_is_saved_with_the_button_that_started_it(sim):
+    sim.press("Bottle Feed", 20)
+    sim.press("Left Breast", 80)
+    sim.run(83)
+    assert [data["method"] for _, data in sim.server.entries] == ["bottle"]
+    assert sim.lines[1:3] == ["Bottle Feed", "ended 1m 00s"]
+
+
+def test_phone_started_feed_uses_the_button_that_stops_it(sim):
+    sim.server.add_timer("feedings", age=600)
+    sim.press("Left Breast", 20)
+    sim.run(30)
+    assert [data["method"] for _, data in sim.server.entries] == ["left breast"]
+
+
+def test_duplicate_timers_record_the_longest_once(sim):
+    short, long = sim.server.add_timer("sleep", age=60), sim.server.add_timer("sleep", age=600)
+
+    def fault(method, path):
+        if (method, path) == ("post", "sleep/") and sim.server.entries:
+            return OVERLAP
+    sim.server.fault = fault
+    sim.press("Sleep", 20)
+    sim.run(30)
+    assert [data["timer"] for _, data in sim.server.entries] == [long["id"]]
+    assert sim.server.timers == []
+    assert not sim.shown("FAILED")
+
+
+# --- what the screen says about running timers --------------------------------
+
+def test_phone_timer_shows_the_real_elapsed_time(sim):
+    sim.at(20, lambda: sim.server.add_timer("sleep", age=600))
+    sim.run(100)
+    assert sim.lines[1] == "Sleep"
+    assert sim.lines[2].startswith("11m")
+
+
+def test_second_timer_does_not_replace_the_one_shown(sim):
+    sim.press("Sleep", 20)
+    sim.at(40, lambda: sim.server.add_timer("pumping"))
+    sim.run(100)
+    assert sim.lines[1:3] == ["Sleep", "1m 19s"]
+
+
+def test_remaining_timer_is_shown_after_the_other_ends(sim):
+    sim.press("Sleep", 20)
+    sim.press("Breast Pump", 60)
+    sim.press("Breast Pump", 100)
+    sim.run(125)
+    assert sim.lines[1] == "Sleep"
+    assert sim.lines[2].startswith("1m 4")
+    assert not sim.shown("from the app")

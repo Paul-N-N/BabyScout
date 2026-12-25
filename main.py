@@ -10,7 +10,8 @@ import uos as os
 from lib.utils import (retrieve_auth_variables, join_path, auth_variables_valid,
                        partial, log, fmt_duration, fmt_clock, fmt_time, iso_to_epoch)
 from picoconnection import PicoConnection
-from lib.scout import connect_to_baby_buddy, error_reason
+from lib.scout import connect_to_baby_buddy, error_reason, NotConfirmed, TOO_LONG
+from lib.timers import still_running, newest, follow
 
 APP_VERSION = "2.1"
 
@@ -316,6 +317,8 @@ def wait_for_babybuddy():
 
 
 BABY_SCOUT = wait_for_babybuddy()
+# Lets it recognise an entry whose reply was lost (None until the clock is set).
+BABY_SCOUT.clock = lambda: int(time.time()) if clock_synced else None
 
 # --- Connected and healthy: solid LED, start the buttons --------------------
 led_on()
@@ -368,8 +371,8 @@ button_labels = [
     "Left Breast", "Breast Feed", "Right Breast", "Tummy Time"
 ]
 
-# True = timed start/stop (resolve_timers), False = immediate record. Used so a
-# 4xx only drops the running-timer display tracking for a timed action.
+# True = timed start/stop (resolve_timers), False = immediate record. Used so
+# only a timed action can drop the running-timer display tracking.
 button_timed = [True, False, False, False, True, True, True, True, True]
 
 # Initialize buttons
@@ -412,27 +415,18 @@ KEEPALIVE_ON_MS = 2 * 1000
 # tummy time, feedings, pumping - start/stop). For timed ones we track what is
 # running so the OLED can show it live:
 #   * started on THIS Pico  -> we know the start tick -> true elapsed readout
-#   * started on a phone    -> we know it is running, but the Pico has no
-#                              clock, so no elapsed time (we say so honestly)
-# resolve_timers() returns {"label", "started", "timer"} for timed actions
+#   * started on a phone    -> elapsed time from BabyBuddy's start time (just
+#                              "from the app" while the clock is not set)
+# With several timers running, the display stays on the one it already shows
+# until that ends, then moves to the newest (see lib/timers.py).
+# resolve_timers() returns {"label", "started", "id"} for timed actions
 # (None for immediate ones), and we poll BabyBuddy's active timers every
 # TIMER_POLL_MS to catch timers started or ended elsewhere.
 TIMER_POLL_MS = 20000
 # While no timer is running, poll less often: the device is mostly idle then,
 # and a timer started on a phone only needs a minute-scale latency to appear.
 TIMER_POLL_IDLE_MS = 60000
-TIMER_NAMES = {
-    "sleep": "Sleep",
-    "tummy-times": "Tummy Time",
-    "pumping": "Breast Pump",
-    # "feedings" covers ALL feedings (bottle / left / right / both): while a
-    # feeding timer is running the API cannot say which method was used (that
-    # is only saved when it is stopped + recorded), so a polled feeding is
-    # shown generically as "Feeding". A feeding started on THIS Pico keeps its
-    # specific button label (matched by timer name, not label, below).
-    "feedings": "Feeding",
-}
-active_timer = None  # None, or {"label": str, "start_ms": int|None}
+active_timer = None  # None, or a dict from lib.timers.follow()
 note_hold_until = 0  # status messages hold the screen until this tick
 _last_refresh_error_log = None  # throttles "timer poll failed" log lines
 
@@ -502,9 +496,9 @@ def note_timer_result(result, start_ms=None):
     label = result.get("label") or "Timer"
     if result.get("started"):
         active_timer = {
+            "id": result.get("id"),
             "label": label,
             "start_ms": start_ms if start_ms is not None else time.ticks_ms(),
-            "timer": result.get("timer"),
             # Wall-clock start time, so the 4th line can show "since HH:MM".
             # None while the clock has never synced.
             "since": int(time.time()) if clock_synced else None,
@@ -512,15 +506,21 @@ def note_timer_result(result, start_ms=None):
         note(label, "started", remember=True)
     else:
         ended = active_timer
-        active_timer = None
-        if ended and ended["label"] == label and ended["start_ms"] is not None:
-            elapsed = time.ticks_diff(time.ticks_ms(), ended["start_ms"])
-            note(label, _ended_detail(elapsed), remember=True)
-        elif ended and ended["label"] == label and ended.get("since") is not None:
-            note(label, _ended_detail(
-                (int(time.time()) - ended["since"]) * 1000), remember=True)
+        if ended and ended["id"] == result.get("id"):
+            active_timer = None
+            note(label, _elapsed_detail(ended), remember=True)
         else:
+            # Not the one on screen (another timer still is).
             note(label, "ended", remember=True)
+
+
+def _elapsed_detail(ended):
+    """"ended <duration>" for a tracked timer, or "ended" if unknown."""
+    if ended["start_ms"] is not None:
+        return _ended_detail(time.ticks_diff(time.ticks_ms(), ended["start_ms"]))
+    if ended["since"] is not None and clock_synced:
+        return _ended_detail((int(time.time()) - ended["since"]) * 1000)
+    return "ended"
 
 
 def refresh_timer_state():
@@ -533,51 +533,22 @@ def refresh_timer_state():
     global _last_refresh_error_log
     try:
         timers = BABY_SCOUT.list_timers(BABY_SCOUT.children[BABY_SCOUT.child_index])
-        if not isinstance(timers, list):
-            return
+        BABY_SCOUT.timers_shown()
+        ended = None
+        if active_timer is not None:
+            if still_running(active_timer, timers):
+                return
+            ended = active_timer
+            active_timer = None
+            note(ended["label"], _elapsed_detail(ended), remember=True)
         if not timers:
-            if active_timer is not None:
-                ended = active_timer
-                active_timer = None
-                if ended["start_ms"] is not None:
-                    note(ended["label"], _ended_detail(
-                        time.ticks_diff(time.ticks_ms(), ended["start_ms"])),
-                        remember=True)
-                elif ended.get("since") is not None:
-                    # Phone-started but we know its start timestamp: real duration.
-                    note(ended["label"], _ended_detail(
-                        (int(time.time()) - ended["since"]) * 1000),
-                        remember=True)
-                else:
-                    note(ended["label"], "ended", remember=True)
             return
-        t = timers[0]
-        if not isinstance(t, dict):
-            return
-        name = t.get("name")
-        # Map the API's timer name ("sleep", "tummy-times", ...) to a display
-        # label. NOTE: never call str.title()/capitalize() here - this
-        # MicroPython build lacks them (the old eager .title() default
-        # crashed the app on the first live timer).
-        label = TIMER_NAMES.get(name) if isinstance(name, str) else None
-        if not label:
-            label = name if (isinstance(name, str) and name) else "Timer"
-        # Only replace what we show when the ACTIVITY changed. Match on the
-        # API timer name (not the label) so a feeding started on THIS Pico
-        # keeps its specific label ("Bottle Feed", ...) and its start tick,
-        # instead of being reset to "Feeding / from the app" - which would
-        # lose the live elapsed readout.
-        if active_timer is None or active_timer.get("timer") != name:
-            # The API's "start" timestamp lets us show real elapsed time +
-            # "since HH:MM" for a phone-started timer (None if absent/unsynced).
-            since = iso_to_epoch(t.get("start"))
-            active_timer = {
-                "label": label,
-                "start_ms": None,
-                "timer": name,
-                "since": since,
-            }
-            note(label, "from the app")
+        timer = newest(timers)
+        started_here = BABY_SCOUT.started_here(timer.get("id"))
+        active_timer = follow(timer, started_here)
+        # Announce it, unless that would hide a result or it is our own.
+        if ended is None and started_here is None:
+            note(active_timer["label"], "from the app")
     except Exception as e:
         # Display sync must NEVER take the app down: on any glitch, keep the
         # current state and let the next poll (20 s) retry. Log at most once a
@@ -618,15 +589,16 @@ def _handle_action(action, label, timed=False, press_ts=None):
     Called for every baby button AND for the EC11 center press (breast pump),
     so both get exactly the same feedback.
 
-    timed: the action is a start/stop toggle, so a 4xx means the running-timer
-        display tracking should be dropped (scout already cleared the timer).
+    timed: the action is a start/stop toggle, so "Duration too long" means the
+        running-timer display is dropped (scout already cleared the timer).
     press_ts: ticks_ms() when the press fired, so the live elapsed readout does
         not lose the network round-trip.
 
     A 4xx (client) error - e.g. a feeding left running so long BabyBuddy rejects
     it as 'Duration too long' - means OUR request is wrong, so we fail fast +
     clearly WITHOUT a doomed retry (retrying a 4xx won't fix it, and it wastes
-    the time the next press needs). Only transient errors (5xx / network) retry.
+    the time the next press needs). Only transient errors (5xx / network) retry,
+    and NotConfirmed does not: it may have been recorded already.
     Every path ends in a known LED state and nothing here can raise out of the
     button loop and freeze the device.
     """
@@ -645,9 +617,16 @@ def _handle_action(action, label, timed=False, press_ts=None):
         if code is not None and 400 <= code < 500:
             log("Rejected by BabyBuddy (HTTP " + str(code) + "): " + str(e))
             log("NOT recorded - fix it in BabyBuddy, then press again.")
-            if timed:
+            if timed and getattr(e, "reason", None) == TOO_LONG:
+                # Scout cleared that timer. After any other rejection it is
+                # still running, and stays on the screen.
                 drop_timer_tracking()
             note("FAILED", label, remember=True, foot=error_reason(e))
+            led_signal_failure()
+            return
+        if isinstance(e, NotConfirmed):
+            log(str(e) + " - check BabyBuddy before pressing again.")
+            note("Not confirmed", label, remember=True, foot=error_reason(e))
             led_signal_failure()
             return
         log("Action failed (" + str(e) + ") - checking connection...")
@@ -733,6 +712,7 @@ def button_pressed():
     last_clock_text = None   # last header string drawn
     last_clock_minute = None  # 1-minute recomputation guard for the clock
     last_timer_poll = time.ticks_ms()
+    poll_soon = False        # poll as soon as the result has been seen
     last_action_ts = 0       # skip the timer poll right after a press
     last_activity_ts = time.ticks_ms()  # last button/encoder input (display timeout)
     keepalive_on = False             # power-bank keepalive load currently on?
@@ -825,6 +805,7 @@ def button_pressed():
                                timed=button_timed[index],
                                press_ts=down_since[index])
                 last_action_ts = time.ticks_ms()
+                poll_soon = button_timed[index]
                 last_beat = time.ticks_ms()  # activity - reset the idle heartbeat
                 resync_buttons()
 
@@ -892,6 +873,7 @@ def button_pressed():
             _handle_action(breast_pump_action, "Breast Pump",
                            timed=True, press_ts=sw_down_since)
             last_action_ts = time.ticks_ms()
+            poll_soon = True
             last_beat = time.ticks_ms()
             # Resync after the blocking action (see resync_buttons): a release
             # that happened while the call was in flight must be seen.
@@ -921,7 +903,7 @@ def button_pressed():
                     last_tick_second = tick // 1000
                     foot = "since " + fmt_time(since) if since is not None else None
                     display.text(active_timer["label"], fmt_duration(tick), foot)
-            elif since is not None:
+            elif since is not None and clock_synced:
                 # Phone-started: elapsed from the API's start timestamp.
                 tick = (int(time.time()) - since) * 1000
                 if (tick // 1000) != last_tick_second:
@@ -959,9 +941,12 @@ def button_pressed():
         # every TIMER_POLL_IDLE_MS (a phone-started timer only needs
         # minute-scale latency to show up, and it saves battery).
         poll_ms = TIMER_POLL_MS if active_timer is not None else TIMER_POLL_IDLE_MS
+        if poll_soon:
+            poll_ms = 0  # after an action: another timer may still be running
         if (time.ticks_diff(time.ticks_ms(), last_timer_poll) >= poll_ms
                 and time.ticks_diff(time.ticks_ms(), last_action_ts) >= 5000):
             last_timer_poll = time.ticks_ms()
+            poll_soon = False
             if not pico_connection.wlan.isconnected():
                 log("WiFi dropped - reconnecting...")
                 display.text("WiFi", "reconnecting...")

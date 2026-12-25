@@ -29,6 +29,7 @@ FILES=(
     lib/pin.py
     lib/scout.py
     lib/ssd1306.py
+    lib/timers.py
     lib/utils.py
     picoconnection/__init__.py
 )

@@ -95,6 +95,7 @@ main.py                 app entry point: boot, buttons, encoder, display, loop
 lib/scout.py            BabyBuddy API client + timer start/stop logic
 lib/utils.py            secrets loading/cache, logging, duration formatting
 lib/display.py          optional SSD1306 OLED (missing display is a no-op)
+lib/timers.py           which running timer the display follows
 lib/pin.py              buttons, status LED, debounce
 lib/encoder.py          EC11 quadrature decoder
 picoconnection/         WiFi association (multi-SSID, retries)
@@ -209,6 +210,11 @@ The `<reason>` line says what is actually wrong:
   **Service Auth** policy. If it used to work, check the token's expiry.
 - `Bad BB token` — BabyBuddy rejected the `Authorization` token.
 - `BabyBuddy down` — HTTP 5xx from BabyBuddy or its tunnel.
+- `Overlaps entry` — another entry covers this time. The timer is still
+  running: fix the other entry in BabyBuddy, then press again.
+- `Timer too long` — it ran past BabyBuddy's limit and was cleared.
+- `Check BabyBuddy` (under `Not confirmed`) — the reply was lost and the clock
+  isn't set, so look in BabyBuddy before pressing again.
 - `Rejected (<status>)` — any other HTTP 4xx, e.g. 404 for a wrong `BASE_URL`.
 - `Bad response` — an answer that isn't BabyBuddy's API.
 - `No children` — BabyBuddy works but has no child set up.
@@ -260,7 +266,10 @@ running and the serial log remains the diagnostic channel.
   outcome. A 4xx from BabyBuddy is logged with the reason and is not retried.
 - **Timer left running too long** — BabyBuddy rejects it (`Duration too long`).
   BabyScout clears the stale timer and shows `FAILED`; press again to start
-  fresh.
+  fresh. No other error deletes a running timer.
+- **Stopped a feed with a different button** — it is saved with the button that
+  started it. After a restart, or for a feed started on a phone, the button
+  that stops it is used.
 
 ## License
 

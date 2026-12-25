@@ -6,15 +6,17 @@ from lib import scout
 
 
 class HttpError(Exception):
-    def __init__(self, code):
+    def __init__(self, code, reason=None):
         super().__init__("HTTP %d" % code)
         self.code = code
+        self.reason = reason
 
 
 class FakeScout(scout.Scout):
     """Scout with the network layer replaced by in-memory timer state."""
 
     def __init__(self, timers=None):
+        self._init_state()
         self.base_url = "http://babybuddy.test/api/"
         self.children = [1]
         self.child_index = 0
@@ -23,12 +25,6 @@ class FakeScout(scout.Scout):
 
     def list_timers(self, child_id):
         return list(self.timers)
-
-    def get_timer(self, child_id, activity):
-        for timer in self.timers:
-            if timer["name"] == activity:
-                return timer
-        return None
 
     def set_timer(self, child_id, activity):
         self.calls.append(("set", activity))
@@ -51,7 +47,7 @@ def test_start_when_no_timer(monkeypatch):
 
     result = s.resolve_timers(1, "sleep", label="Sleep")
 
-    assert result == {"label": "Sleep", "started": True, "timer": "sleep"}
+    assert result == {"label": "Sleep", "started": True, "id": 99}
     assert s.calls == [("set", "sleep")]
 
 
@@ -67,7 +63,7 @@ def test_stop_stops_every_duplicate(monkeypatch):
 
     result = s.resolve_timers(1, "sleep", label="Sleep")
 
-    assert result == {"label": "Sleep", "started": False, "timer": "sleep"}
+    assert result == {"label": "Sleep", "started": False, "id": 5}
     assert [payload["timer"] for payload in sent] == [5, 6]
 
 
@@ -92,7 +88,7 @@ def test_no_content_is_success():
     assert scout._parse_json_response(Response(204), "http://x/") is None
 
 
-@pytest.mark.parametrize("code", [401, 403, 429])
+@pytest.mark.parametrize("code", [400, 401, 403, 429])
 def test_other_4xx_keeps_the_running_timer(monkeypatch, code):
     s = FakeScout([timer(5)])
 
@@ -107,11 +103,11 @@ def test_other_4xx_keeps_the_running_timer(monkeypatch, code):
     assert s.timers == [timer(5)]
 
 
-def test_400_clears_the_stale_timer(monkeypatch):
+def test_too_long_clears_the_stale_timer(monkeypatch):
     s = FakeScout([timer(5)])
 
     def fake_request(*args, **kwargs):
-        raise HttpError(400)
+        raise HttpError(400, scout.TOO_LONG)
 
     monkeypatch.setattr(scout, "send_api_request", fake_request)
 
@@ -150,7 +146,7 @@ def test_network_error_but_stop_applied_is_success(monkeypatch):
 
     result = s.resolve_timers(1, "sleep", label="Sleep")
 
-    assert result == {"label": "Sleep", "started": False, "timer": "sleep"}
+    assert result == {"label": "Sleep", "started": False, "id": 5}
 
 
 def test_network_error_but_start_applied_is_success(monkeypatch):
@@ -164,7 +160,7 @@ def test_network_error_but_start_applied_is_success(monkeypatch):
 
     result = s.resolve_timers(1, "sleep", label="Sleep")
 
-    assert result == {"label": "Sleep", "started": True, "timer": "sleep"}
+    assert result == {"label": "Sleep", "started": True, "id": 7}
 
 
 def test_send_data_does_not_mutate_the_callers_dict(monkeypatch):
@@ -203,6 +199,8 @@ ACCESS_PAGE = "<title>Sign in \u30fb Cloudflare Access</title>".encode()
     (403, b'{"detail":"Invalid token."}', "Bad BB token"),
     (403, b"<html>blocked</html>", "Rejected (403)"),
     (400, b"{}", "Rejected (400)"),
+    (400, b'{"non_field_errors":["Duration too long."]}', "Timer too long"),
+    (400, b'{"x":["Another entry intersects the specified time period."]}', "Overlaps entry"),
     (404, b"", "Rejected (404)"),
     (502, b"<html>Bad gateway</html>", "BabyBuddy down"),
     (530, None, "BabyBuddy down"),

@@ -18,6 +18,16 @@ CONNECT_TIMEOUT = 5
 ACTION_TIMEOUT = 15
 
 
+# Short reasons (max 16 chars) that callers also act on.
+TOO_LONG = "Timer too long"
+OVERLAP = "Overlaps entry"
+
+# How long a request whose reply was lost is remembered, so that repeating it
+# (the automatic retry, or a caregiver pressing again after FAILED) first
+# checks whether it had arrived.
+UNCONFIRMED_MS = 60000
+
+
 class ApiError(ValueError):
     """
     BabyBuddy (or something in front of it) answered, but not usefully.
@@ -39,6 +49,25 @@ class ConnectError(OSError):
         self.reason = reason
 
 
+class NotConfirmed(Exception):
+    """A request may or may not have been recorded; repeating it is not safe."""
+    reason = "Check BabyBuddy"
+
+
+def _may_have_arrived(error):
+    """
+    False only when the request certainly did not take effect: BabyBuddy
+    rejected it (4xx), or it was never sent (no DNS, no route, refused).
+    """
+    code = getattr(error, "code", None)
+    if code is not None:
+        return not 400 <= code < 500
+    if isinstance(error, OSError) and error.args and isinstance(error.args[0], int):
+        number = error.args[0]
+        return not (-255 <= number < 0 or number in (111, 113))
+    return True
+
+
 def _response_reason(status, body):
     """Short cause (max 16 chars, one OLED line) for an unusable response."""
     body = body or b""
@@ -50,6 +79,10 @@ def _response_reason(status, body):
         return "Bad response"
     if status >= 500:
         return "BabyBuddy down"
+    if status == 400 and b"Duration too long" in body:
+        return TOO_LONG
+    if status == 400 and b"intersects" in body:
+        return OVERLAP
     # Only BabyBuddy's own JSON says anything about the token; an HTML 403
     # comes from something in front of it (e.g. a WAF).
     if status in (401, 403) and body[:1] == b"{":
@@ -87,7 +120,11 @@ class Scout:
 
         base_url(str): url that points to the babybuddy api e.g. 192.168.1.20:32000/api/
     """
+    # Returns the epoch time, or None while the clock is not set (see main loop).
+    clock = None
+
     def __init__(self, base_url, timeout=CONNECT_TIMEOUT):
+        self._init_state()
         # Normalise the trailing slash once: send_api_request() builds URLs as
         # base_url + path + "/", so a BASE_URL without it would 404.
         if base_url and not base_url.endswith("/"):
@@ -96,6 +133,23 @@ class Scout:
         self.children = []
         self.init_children(timeout=timeout)
         self.child_index = None
+
+    def _init_state(self):
+        self._pending = None  # (key, ticks, detail) of an unconfirmed request
+        self._started = {}  # timer id -> how it was started on this device
+        self._last_change = None  # id of the last diaper we saw recorded
+
+    def _take_pending(self, key):
+        """Detail of a recent unconfirmed request like this one, or None."""
+        pending = self._pending
+        self._pending = None
+        if pending is None or pending[0] != key:
+            return None
+        age = time.ticks_diff(time.ticks_ms(), pending[1])
+        return pending[2] if 0 <= age < UNCONFIRMED_MS else None
+
+    def _set_pending(self, key, detail):
+        self._pending = (key, time.ticks_ms(), detail)
 
     def init_children(self, timeout=CONNECT_TIMEOUT):
         """
@@ -136,88 +190,150 @@ class Scout:
                                 duplicates left behind by the phone app would
                                 otherwise need one press each.
 
+        BabyBuddy's timers do not say HOW the baby is fed, so a feeding started
+        on this device is saved with the button that started it, whichever
+        feeding button stops it. (Not remembered across a restart.)
+
         Robustness:
-          * A 4xx rejection when stopping (e.g. 'Duration too long') means the
-            stale timer can never be recorded, so it is cleared and the error
-            re-raised for a clear, non-retrying failure.
-          * A transient error (network / 5xx) is AMBIGUOUS: the request may
-            have been applied even though the response was lost. Before
-            re-raising, the timer list is re-read; if the state already
-            changed, the action is reported as done. This makes the caller's
-            one retry safe - blindly retrying a toggle could otherwise start a
-            new timer right after a successful stop (or stop one right after a
-            successful start).
+          * 'Duration too long' means the timer can never be recorded, so it is
+            cleared. Any other rejection (e.g. it overlaps another entry) keeps
+            the timer: deleting it would lose the session.
+          * A lost reply is AMBIGUOUS: the request may have been applied. The
+            timer list is re-read, now or (if that fails too) on the next
+            press, so a repeated toggle cannot start a timer right after a
+            successful stop, or stop one right after a successful start.
 
         params:
-            child_id(int): child to act for
-            activity(str): endpoint, e.g. "feedings" / "sleep"
-            data(dict): extra fields sent when recording (e.g. feeding type/method)
-            label(str): human name used in the status log (defaults to activity)
+            child_id(int): ID corresponding to child you wish to perform a specific action for
+            activity(str): String identifier of the activity being performed
+            data(dict): Dictionary containing any additional data that needs to be sent during the event
+            label(str): Human-friendly name used in the log messages (defaults to the activity)
 
-        returns dict: {"label": <name>, "started": True|False, "timer": <activity>}
+        returns dict: {"label": <name>, "started": True|False, "id": <timer id>}
             so the caller can show "started" vs "ended <duration>" and keep
-            tracking the running timer by its API name (see main.py).
+            tracking the running timer (see refresh_timer_state).
         """
         name = label or activity
-        matching = [
+        key = (child_id, activity)
+        detail = self._take_pending(key)
+        try:
+            matching = self._matching(child_id, activity)
+        except Exception:
+            if detail is not None:
+                self._set_pending(key, detail)
+            raise
+        if detail == "start" and matching:
+            return self._note_started(matching[0], name, data)
+        if detail not in (None, "start"):
+            running = [timer["id"] for timer in matching]
+            if not [timer_id for timer_id in detail if timer_id in running]:
+                return self._ended(detail[0], name)
+
+        if matching:
+            return self._stop_timers(key, matching, data, name)
+        try:
+            timer = self.set_timer(child_id, activity)
+        except Exception as e:
+            if not _may_have_arrived(e):
+                raise
+            self._set_pending(key, "start")
+            try:
+                matching = self._matching(child_id, activity)
+            except Exception:
+                raise e
+            self._pending = None
+            if not matching:
+                raise e
+            timer = matching[0]
+        return self._note_started(timer, name, data)
+
+    def _matching(self, child_id, activity):
+        """Running timers for this activity, oldest first."""
+        timers = [
             timer for timer in self.list_timers(child_id)
             if timer.get("name") == activity
         ]
-        if not matching:
-            try:
-                self.set_timer(child_id, activity)
-            except Exception:
-                # Ambiguous start: if a timer appeared anyway, the request was
-                # applied and only the response was lost.
-                try:
-                    if self.get_timer(child_id, activity) is not None:
-                        utils.log("Started " + name +
-                                  " (response lost, timer is running).")
-                        return {"label": name, "started": True, "timer": activity}
-                except Exception:
-                    pass
-                raise
-            utils.log("Started " + name + " - press again to stop & record it.")
-            return {"label": name, "started": True, "timer": activity}
+        timers.sort(key=lambda timer: utils.iso_to_epoch(timer.get("start")) or 0)
+        return timers
 
-        end_data = dict(data) if data else {}
-        try:
-            for timer in matching:
-                end_data["timer"] = timer["id"]
-                send_api_request(self.base_url, activity, data=end_data)
-        except Exception as e:
-            code = getattr(e, "code", None)
-            if code == 400:
-                # Rejected (typically 400 'Duration too long'): this timer was
-                # left running far too long and can never be recorded. Clear it
-                # so the next press starts fresh, then re-raise so the caller
-                # shows a clear (non-retrying) failure. Only 400: a 401/403/429
-                # says nothing about the timer, so it must not be deleted.
-                cleared = 0
-                for timer in matching:
-                    try:
-                        self.clear_timer(timer["id"])
-                        cleared += 1
-                    except Exception:
-                        pass
-                if cleared:
-                    utils.log("Cleared stale " + name +
-                              " (it had been running too long).")
-                else:
-                    utils.log("Could not auto-clear the stale " + name +
-                              " - clear it in BabyBuddy, then start a fresh one.")
-                raise
-            # Transient failure: did the stop actually apply before the
-            # response was lost? If the timer is gone, treat it as recorded.
-            try:
-                if self.get_timer(child_id, activity) is None:
-                    utils.log("Recorded " + name + " (response lost, timer is gone).")
-                    return {"label": name, "started": False, "timer": activity}
-            except Exception:
-                pass
-            raise
+    def _note_started(self, timer, name, data):
+        self._started[timer["id"]] = {
+            "label": name, "data": data, "ticks": time.ticks_ms()}
+        utils.log("Started " + name + " - press again to stop & record it.")
+        return {"label": name, "started": True, "id": timer["id"]}
+
+    def _ended(self, timer_id, name):
+        started = self._started.pop(timer_id, None)
+        if started:
+            name = started["label"]
         utils.log("Recorded " + name + ".")
-        return {"label": name, "started": False, "timer": activity}
+        return {"label": name, "started": False, "id": timer_id}
+
+    def _stop_timers(self, key, matching, data, name):
+        """Stop + record each timer. Raises only if none could be recorded."""
+        activity = key[1]
+        ids = [timer["id"] for timer in matching]
+        recorded = None  # id of the first timer recorded ...
+        since = None  # ... and when it started
+        rejected = None
+        for timer in matching:
+            timer_id = timer["id"]
+            started = self._started.get(timer_id)
+            # Only a feeding depends on the start button. Pumping must use the
+            # volume set when it is stopped.
+            chosen = started["data"] if started and activity == "feedings" else data
+            payload = dict(chosen) if chosen else {}
+            payload["timer"] = timer_id
+            try:
+                send_api_request(self.base_url, activity, data=payload)
+            except Exception as e:
+                if _may_have_arrived(e):
+                    # Was it applied before the reply was lost?
+                    self._set_pending(key, ids)
+                    try:
+                        running = [t["id"] for t in self._matching(*key)]
+                    except Exception:
+                        raise e
+                    self._pending = None
+                    if timer_id in running:
+                        raise e
+                else:
+                    reason = getattr(e, "reason", None)
+                    # Oldest first, so a duplicate overlapping the entry just
+                    # recorded lies inside it: nothing is lost by clearing it.
+                    duplicate = reason == OVERLAP and since is not None
+                    if reason == TOO_LONG or duplicate:
+                        self._clear_rejected(timer_id, name, reason)
+                    if not duplicate:
+                        rejected = e
+                    continue
+            if recorded is None:
+                recorded = timer_id
+                since = utils.iso_to_epoch(timer.get("start"))
+            ids = [i for i in ids if i != timer_id]
+        if recorded is None:
+            raise rejected
+        return self._ended(recorded, name)
+
+    def _clear_rejected(self, timer_id, name, reason):
+        try:
+            self.clear_timer(timer_id)
+            utils.log("Cleared a " + name + " timer (" + reason + ").")
+        except Exception as e:
+            utils.log("Could not clear a " + name + " timer (" + reason +
+                      "), clear it in BabyBuddy: " + str(e))
+
+    def timers_shown(self):
+        """
+        The display now shows BabyBuddy's real timers, so the next press is a
+        fresh decision, not a repeat of an unconfirmed one.
+        """
+        if self._pending and len(self._pending[0]) == 2:  # (child, activity)
+            self._pending = None
+
+    def started_here(self, timer_id):
+        """{"label", "ticks"} of a timer started on this device, or None."""
+        return self._started.get(timer_id)
 
     def set_timer(self, child_id, activity):
         """
@@ -233,19 +349,6 @@ class Scout:
         )
         return timer
 
-    def get_timer(self, child_id, activity):
-        """
-        Returns the active timer that matches a given activity type (or None).
-
-        params:
-            child_id(int): ID corresponding to child you wish to perform a specific action for
-            activity(str): String identifier of the activity being performed
-        """
-        for timer in self.list_timers(child_id):
-            if timer["name"] == activity:
-                return timer
-        return None
-
     def list_timers(self, child_id):
         """
         Return ALL active timers for this child, any activity type.
@@ -256,10 +359,16 @@ class Scout:
             child_id(int): child whose timers to list
         """
         timer_response = send_api_request(self.base_url, path="timers")
-        return [
+        timers = [
             t for t in timer_response.get("results", [])
             if t.get("child") == child_id
         ]
+        # Forget timers that ended elsewhere.
+        running = [t.get("id") for t in timers]
+        for timer_id in list(self._started):
+            if timer_id not in running:
+                del self._started[timer_id]
+        return timers
 
     def clear_timer(self, timer_id):
         """
@@ -301,15 +410,65 @@ class Scout:
         """
         return self.resolve_timers(child_id, "pumping", data={"amount": amount}, label="Breast Pump")
 
+    def _record_change(self, child_id, wet, solid):
+        """
+        Record a diaper change exactly once, even if BabyBuddy's reply is lost.
+
+        After a lost reply the latest changes are checked, now or (if that
+        fails too) on the next press, before anything is sent again. Matching
+        needs the time, so with no clock NotConfirmed is raised instead.
+        """
+        key = (child_id, "changes", wet, solid)
+        since = self._take_pending(key)
+        if since is not None:
+            try:
+                if self._change_recorded(child_id, wet, solid, since):
+                    return
+            except Exception:
+                self._set_pending(key, since)
+                raise
+        since = self.clock() if self.clock else None
+        try:
+            created = self.send_data(child_id, "changes", {"wet": wet, "solid": solid})
+        except Exception as e:
+            if not _may_have_arrived(e):
+                raise
+            if since is None:
+                raise NotConfirmed("No reply, and no clock to check with: " + str(e))
+            self._set_pending(key, since)
+            try:
+                found = self._change_recorded(child_id, wet, solid, since)
+            except Exception:
+                raise e
+            self._pending = None
+            if not found:
+                raise e
+            return
+        if isinstance(created, dict):
+            self._last_change = created.get("id")
+
+    def _change_recorded(self, child_id, wet, solid, since):
+        """Has BabyBuddy got this change, recorded since that time?"""
+        response = send_api_request(self.base_url, "changes",
+                                    query="child=" + str(child_id) + "&limit=5")
+        for change in response.get("results", []):
+            when = utils.iso_to_epoch(change.get("time"))
+            if (change.get("wet") == wet and change.get("solid") == solid
+                    and change.get("id") != self._last_change
+                    # 5 s of slack between the two clocks
+                    and when is not None and when >= since - 5):
+                self._last_change = change.get("id")
+                utils.log("The reply was lost, but the change was recorded.")
+                return True
+        return False
+
     def wet_diaper(self, child_id):
         """
         Log wet diaper for a given child
         params:
             child_id(int): ID corresponding to child you wish to perform a specific action for
         """
-        activity = "changes"
-        data = {"wet": True, "solid": False}
-        self.send_data(child_id, activity, data)
+        self._record_change(child_id, wet=True, solid=False)
         utils.log("Recorded Wet Diaper Change")
 
     def solid_diaper(self, child_id):
@@ -318,9 +477,7 @@ class Scout:
         params:
             child_id(int): ID corresponding to child you wish to perform a specific action for
         """
-        activity = "changes"
-        data = {"wet": False, "solid": True}
-        self.send_data(child_id, activity, data)
+        self._record_change(child_id, wet=False, solid=True)
         utils.log("Recorded Solid Diaper Change")
 
     def wet_solid_diaper(self, child_id):
@@ -329,9 +486,7 @@ class Scout:
         params:
             child_id(int): ID corresponding to child you wish to perform a specific action for
         """
-        activity = "changes"
-        data = {"wet": True, "solid": True}
-        self.send_data(child_id, activity, data)
+        self._record_change(child_id, wet=True, solid=True)
         utils.log("Recorded Wet & Solid Diaper Change")
 
     def breast_feed(self, child_id):
@@ -481,7 +636,8 @@ def _parse_json_response(response, url):
                        reason=_response_reason(status, body))
 
 
-def send_api_request(base_url, path, headers=None, data=None, timeout=ACTION_TIMEOUT, method=None):
+def send_api_request(base_url, path, headers=None, data=None, timeout=ACTION_TIMEOUT, method=None,
+                     query=None):
     """
     Function used to send api requests to BabyBuddy Instance
 
@@ -497,6 +653,7 @@ def send_api_request(base_url, path, headers=None, data=None, timeout=ACTION_TIM
         method(str): optional "get" | "post" | "delete". When omitted it is
             inferred (POST if there is data, else GET), preserving the original
             behaviour. DELETE is used to clear a stale timer.
+        query(str): optional query string, e.g. "limit=5".
     """
     secrets = utils.retrieve_auth_variables(
         utils.join_path(os.getcwd(), "secrets.json")
@@ -515,6 +672,8 @@ def send_api_request(base_url, path, headers=None, data=None, timeout=ACTION_TIM
     if headers:
         auth_variables.update(headers)
     url = base_url + path + "/"
+    if query:
+        url += "?" + query
     # timeout: bounds how long the Pico waits on the response (forwarded to the
     # socket) so a stalled request fails fast + clearly instead of hanging.
     m = method.lower() if method else ("post" if data else "get")
