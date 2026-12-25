@@ -14,6 +14,7 @@ Household users (one hand, half asleep) and the maintainer flashing/configuring 
 - Every knob click changes the volume by one step, including while the device is busy
 - OLED rendering (timers, clock, since/at timestamps)
 - BabyBuddy sync over Wi-Fi with idle self-recovery
+- The screen and LED never claim "ready" while BabyBuddy cannot be reached (WiFi down, or 3 failed checks in a row); they recover by themselves
 - Failures name their real cause on the OLED (WiFi, network, Cloudflare Access, token, server); never a generic or misleading one
 - HTTP 4xx is never retried. A running timer is cleared only when BabyBuddy says `Duration too long`, or when it duplicates a longer one just recorded; any other rejection keeps it
 - A press is recorded at most once: after a lost reply, BabyBuddy is checked before anything is sent again; if it cannot be checked, the screen says `Not confirmed`

@@ -42,6 +42,21 @@ class Display:
         self.last = None  # last (header, title, detail, foot) drawn - skips redraws
         self.awake = False  # panel powered on?
         self.dirty = False  # framebuffer changed while the panel was off
+        self.fitted = False  # a display has worked since power-on
+        self._open()
+
+    def recover(self):
+        """
+        Look for a display that worked earlier but stopped answering. Returns
+        True if it is back (blank: the caller redraws). Does nothing if none
+        was ever found.
+        """
+        if self.ok or not self.fitted:
+            return False
+        self._open()
+        return self.ok
+
+    def _open(self):
         try:
             from lib.ssd1306 import SSD1306_I2C
             i2c = None
@@ -69,6 +84,8 @@ class Display:
             self.height = DISPLAY_HEIGHT
             self.ok = True
             self.awake = True
+            self.fitted = True
+            self.last = None
             try:
                 self.buf.contrast(DISPLAY_CONTRAST)
             except Exception:
@@ -133,7 +150,7 @@ class Display:
             self.last = (h, t, d, f)
         except Exception:
             # Display stopped answering (I2C timeout, loose wire, ...): stop
-            # trying so the app keeps running, same as if none was fitted.
+            # drawing so the app keeps running; recover() looks for it later.
             self.ok = False
             self.buf = None
             self.last = None

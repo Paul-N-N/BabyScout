@@ -1,4 +1,4 @@
-from lib.pin import (create_button, button_is_pressed, led_on, led_acknowledge,
+from lib.pin import (create_button, button_is_pressed, led_on, led_off, led_acknowledge,
                      led_signal_success, led_signal_failure, led_flash_not_ready,
                      led_flash_forever, create_encoder, led_nudge, Debounced,
                      set_keepalive_load)
@@ -90,11 +90,16 @@ last_clock_attempt = None
 last_clock_ok = None
 clock_synced = False
 _last_clock_error_log = None
+offline_reason = None  # why BabyBuddy cannot be reached (None = it can)
 last_event = None  # last recorded/ended activity, shown on the home screen
 last_event_at = None  # wall-clock epoch of last_event (for "at HH:MM")
 
 
-def ensure_wifi(rescan=False):
+def _no_display(*args):
+    pass
+
+
+def ensure_wifi(rescan=False, quiet=False):
     """
     Make sure we're joined to WiFi. Re-scans and tries EVERY configured SSID that
     is currently visible (in config order) until one connects, so a dead or
@@ -104,9 +109,11 @@ def ensure_wifi(rescan=False):
 
     rescan: force a fresh AP scan. At boot the scan PicoConnection already did
         is reused; a dropped link or a failed round re-scans.
+    quiet: leave the screen alone (it already says what is wrong).
     """
     global _wifi_ok_reported
     global _wifi_rounds_failed
+    show = _no_display if quiet else display.text
     if pico_connection.wlan.isconnected():
         _wifi_rounds_failed = 0
         if not _wifi_ok_reported:
@@ -114,10 +121,10 @@ def ensure_wifi(rescan=False):
             _wifi_ok_reported = True
             # Only on a new join: redrawing it every retry would hide the real
             # reason (e.g. "Access blocked") behind a WiFi screen.
-            display.text("WiFi", pico_connection.wlan.ifconfig()[0])
+            show("WiFi", pico_connection.wlan.ifconfig()[0])
         return True
     _wifi_ok_reported = False
-    display.text("WiFi", "scanning...")
+    show("WiFi", "scanning...")
     # Reuse the boot scan; re-scan when asked (link dropped), when the cache is
     # empty, or after a failed round (the AP may have appeared since).
     if rescan or not pico_connection.nearby_access_points or _wifi_rounds_failed:
@@ -128,7 +135,7 @@ def ensure_wifi(rescan=False):
     # radio is a known way to wedge the CYW43 so badly only a power cycle
     # recovers it.
     if not pico_connection.nearby_access_points:
-        display.text("WiFi", "no APs - waiting")
+        show("WiFi", "no APs - waiting")
         time.sleep(2)
         pico_connection.nearby_access_points = pico_connection.scan_access_points(verbose=False)
     # Escalating warm-up: each failed round adds a second of settle time
@@ -138,14 +145,14 @@ def ensure_wifi(rescan=False):
     for ssid, password in WLAN_VARIABLES["SSIDS_PASSWORD"].items():
         if ssid not in pico_connection.nearby_access_points:
             continue
-        display.text("WiFi", "trying " + ssid[:9])
+        show("WiFi", "trying " + ssid[:9])
         if pico_connection.connect_to_access_point(ssid, password, timeout=10, warmup=warmup):
             # connect_to_access_point already printed "WLAN Connected" + the IP.
             _wifi_ok_reported = True
             _wifi_rounds_failed = 0
-            display.text("WiFi", pico_connection.wlan.ifconfig()[0])
+            show("WiFi", pico_connection.wlan.ifconfig()[0])
             return True
-    display.text("WiFi", "retry shortly")
+    show("WiFi", "retry shortly")
     return None
 
 
@@ -258,9 +265,14 @@ def home_screen():
     The idle screen: the last recorded/ended event (or a ready message) plus
     the current pump volume, so the knob's setting is visible without
     touching it. The 4th line shows WHEN the last event happened (if the
-    clock is synced). Called at boot, and again whenever a status note
+    clock is synced). While BabyBuddy cannot be reached it says why instead.
+    Called at boot, and again whenever a status note
     expires with no running timer.
     """
+    if offline_reason:
+        # Never claim "ready" while a press could not be recorded.
+        display.text("Not connected", offline_reason)
+        return
     detail = "Pump " + str(pump_volume) + " ml"
     foot = None
     if last_event and last_event_at is not None:
@@ -396,6 +408,7 @@ HEARTBEAT_MS = 30000
 # instantly. A press while the panel is off only wakes it - it is consumed,
 # not acted on - so a "is it still on?" tap can never start a timer.
 DISPLAY_OFF_MS = 5 * 60 * 1000
+DISPLAY_RETRY_MS = 60 * 1000  # how often to look for a display that failed
 # Power-bank keepalive (OPTIONAL external hardware - see wiring.md): most USB
 # power banks switch off after 30 s - 2 min below ~50-150 mA, and this device
 # idles under that. When KEEPALIVE_ON_MS pulses (GP16 -> external MOSFET ->
@@ -428,6 +441,10 @@ TIMER_POLL_MS = 20000
 TIMER_POLL_IDLE_MS = 60000
 active_timer = None  # None, or a dict from lib.timers.follow()
 note_hold_until = None  # tick until which a status message holds the screen
+# This many timer polls in a row must fail before the screen says so: a single
+# failure is usually a blip.
+OFFLINE_AFTER_FAILURES = 3
+_refresh_failures = 0
 _last_refresh_error_log = None  # throttles "timer poll failed" log lines
 
 
@@ -523,6 +540,32 @@ def _elapsed_detail(ended):
     return "ended"
 
 
+def show_idle():
+    """Redraw the home screen, unless a note or a running timer owns it."""
+    if active_timer is None and note_hold_until is None:
+        home_screen()
+
+
+def set_connection(reason=None):
+    """
+    Record whether BabyBuddy can be reached (reason None = yes). LED and screen
+    follow: dark and "Not connected / <reason>", or solid and the home screen.
+    """
+    global offline_reason, _refresh_failures
+    if reason is None:
+        _refresh_failures = 0
+    if reason == offline_reason:
+        return
+    offline_reason = reason
+    if reason:
+        log("Not connected: " + reason)
+        led_off()
+    else:
+        log("Connected again")
+        led_on()
+    show_idle()
+
+
 def refresh_timer_state():
     """
     Poll BabyBuddy's active timers so timers started/ended on a phone still
@@ -531,9 +574,11 @@ def refresh_timer_state():
     """
     global active_timer
     global _last_refresh_error_log
+    global _refresh_failures
     try:
         timers = BABY_SCOUT.list_timers(BABY_SCOUT.children[BABY_SCOUT.child_index])
         _last_refresh_error_log = None
+        set_connection()
         BABY_SCOUT.timers_shown()
         ended = None
         if active_timer is not None:
@@ -560,6 +605,9 @@ def refresh_timer_state():
                 or time.ticks_diff(now, _last_refresh_error_log) >= 60000):
             _last_refresh_error_log = now
             log("Timer poll failed (" + str(e) + ") - keeping display state")
+        _refresh_failures += 1
+        if _refresh_failures >= OFFLINE_AFTER_FAILURES:
+            set_connection(error_reason(e))
         return
 
 
@@ -605,6 +653,7 @@ def _handle_action(action, label, timed=False, press_ts=None):
     """
     try:
         result = action()
+        set_connection()
         # Screen first (instant), LED sequence second (0.8 s of blinks): the
         # caregiver checks the screen, and it must change the moment the API
         # answers - not after the LED animation.
@@ -641,6 +690,7 @@ def _handle_action(action, label, timed=False, press_ts=None):
             # list cached before the link dropped.
             if ensure_wifi(rescan=True):
                 retry_result = action()
+                set_connection()
                 ok = True
         except Exception as e2:
             reason = error_reason(e2)
@@ -713,6 +763,7 @@ def button_pressed():
     last_clock_text = None   # last header string drawn
     last_clock_minute = None  # 1-minute recomputation guard for the clock
     last_timer_poll = time.ticks_ms()
+    last_display_try = time.ticks_ms()
     poll_soon = False        # poll as soon as the result has been seen
     last_action_ts = None    # skip the timer poll right after a press
     last_activity_ts = time.ticks_ms()  # last button/encoder input (display timeout)
@@ -901,6 +952,8 @@ def button_pressed():
                         and time.ticks_diff(time.ticks_ms(), note_hold_until) >= 0)
         if note_expired:
             note_hold_until = None
+            if offline_reason:
+                led_off()  # button and knob feedback leaves it on
         if active_timer is not None and note_hold_until is None:
             since = active_timer.get("since")
             if active_timer["start_ms"] is not None:
@@ -908,6 +961,7 @@ def button_pressed():
                 if (tick // 1000) != last_tick_second:
                     last_tick_second = tick // 1000
                     foot = "since " + fmt_time(since) if since is not None else None
+                    foot = offline_reason or foot
                     display.text(active_timer["label"], fmt_duration(tick), foot)
             elif since is not None and clock_synced:
                 # Phone-started: elapsed from the API's start timestamp.
@@ -915,10 +969,11 @@ def button_pressed():
                 if (tick // 1000) != last_tick_second:
                     last_tick_second = tick // 1000
                     display.text(active_timer["label"], fmt_duration(tick),
-                                 "since " + fmt_time(since))
-            elif last_tick_second != -2:
-                last_tick_second = -2
-                display.text(active_timer["label"], "from the app")
+                                 offline_reason or "since " + fmt_time(since))
+            else:
+                # (Drawing the same text again costs nothing, see Display.)
+                last_tick_second = -1
+                display.text(active_timer["label"], "from the app", offline_reason)
 
         # --- Home screen: a status note has expired and nothing is running ----
         # Instead of freezing on the last note for up to the 5-minute idle
@@ -943,7 +998,9 @@ def button_pressed():
         # While a timer runs, poll every TIMER_POLL_MS; with none running,
         # every TIMER_POLL_IDLE_MS (a phone-started timer only needs
         # minute-scale latency to show up, and it saves battery).
-        poll_ms = TIMER_POLL_MS if active_timer is not None else TIMER_POLL_IDLE_MS
+        # After a failure, poll at the faster rate until it works again.
+        busy = active_timer is not None or offline_reason or _refresh_failures
+        poll_ms = TIMER_POLL_MS if busy else TIMER_POLL_IDLE_MS
         if poll_soon:
             poll_ms = 0  # after an action: another timer may still be running
         if (last_action_ts is not None
@@ -955,13 +1012,34 @@ def button_pressed():
             poll_soon = False
             if not pico_connection.wlan.isconnected():
                 log("WiFi dropped - reconnecting...")
-                display.text("WiFi", "reconnecting...")
-                if not ensure_wifi(rescan=True):
+                quiet = offline_reason is not None
+                if not quiet:
+                    display.text("WiFi", "reconnecting...")
+                if ensure_wifi(rescan=True, quiet=quiet):
+                    set_connection()
+                    poll_soon = True  # check BabyBuddy too
+                else:
                     _wifi_rounds_failed += 1  # next round gets a longer warm-up
+                    set_connection("No WiFi")
+                show_idle()  # replace the WiFi progress screen
+                last_tick_second = -1
+                # Joining can block for ~30 s, longer than the poll interval:
+                # count from the end, so the buttons get a turn in between.
+                last_timer_poll = time.ticks_ms()
             else:
                 refresh_timer_state()
                 if clock_due():
                     sync_clock()
+
+        # --- OLED recovery: one I2C glitch must not blank it until a restart ---
+        if display.ok:
+            last_display_try = now
+        elif time.ticks_diff(time.ticks_ms(), last_display_try) >= DISPLAY_RETRY_MS:
+            last_display_try = time.ticks_ms()
+            if display.recover():
+                last_activity_ts = last_display_try  # restart the idle timeout
+                show_idle()
+                last_tick_second = -1
 
         # --- OLED idle timeout -------------------------------------------------
         # Datasheet: continuous operation dims the panel after ~1000 h, so turn

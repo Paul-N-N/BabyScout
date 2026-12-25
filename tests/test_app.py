@@ -201,3 +201,81 @@ def test_wifi_recovery_still_works_after_a_week(sim):
     sim.at(40, lambda: setattr(sim, "wifi", True))
     sim.run(150)
     assert ("get", "timers/") in sim.server.requests
+
+
+# --- never say "ready" when it is not -----------------------------------------
+
+def outage(sim, start, end, outcome):
+    def fault(method, path):
+        if start * 1000 <= sim.ms < end * 1000:
+            return outcome
+    sim.server.fault = fault
+
+
+def test_outage_after_boot_is_shown_and_clears(sim):
+    outage(sim, 30, 240, (502, b"bad gateway"))
+    sim.run(200)
+    assert "BabyBuddy down" in sim.lines
+    assert "BabyScout ready" not in sim.lines
+    assert sim.led == 0
+
+
+def test_status_recovers_after_an_outage(sim):
+    outage(sim, 30, 200, (502, b"bad gateway"))
+    sim.run(280)
+    assert sim.shown("BabyBuddy down")
+    assert "BabyScout ready" in sim.lines
+    assert sim.led == 1
+
+
+def test_one_failed_check_is_not_an_outage(sim):
+    outage(sim, 60, 80, (502, b"bad gateway"))
+    sim.run(200)
+    assert not sim.shown("BabyBuddy down")
+
+
+def test_outage_keeps_the_running_timer_on_screen(sim):
+    sim.press("Sleep", 20)
+    outage(sim, 30, 999, (502, b"bad gateway"))
+    sim.run(200)
+    assert sim.lines[1] == "Sleep"
+    assert sim.lines[2].startswith("2m 59")
+    assert sim.lines[3] == "BabyBuddy down"
+
+
+def test_home_screen_returns_after_wifi_reconnects(sim):
+    sim.at(30, lambda: setattr(sim, "wifi", False))
+    sim.at(100, lambda: setattr(sim, "wifi", True))
+    sim.run(200)
+    assert sim.shown("reconnecting", after=30)
+    assert "BabyScout ready" in sim.lines
+    assert sim.led == 1
+
+
+def test_wifi_outage_is_shown(sim):
+    sim.at(30, lambda: setattr(sim, "wifi", False))
+    sim.run(130)
+    assert "No WiFi" in sim.lines
+    assert sim.led == 0
+
+
+def test_display_comes_back_after_a_glitch(sim):
+    sim.press("Sleep", 20)
+    sim.at(40, lambda: setattr(sim, "display_broken", True))
+    sim.at(50, lambda: setattr(sim, "display_broken", False))
+    sim.run(150)
+    assert sim.screens[-1][0] > 140000
+    assert sim.lines[1] == "Sleep"
+
+
+def test_buttons_still_respond_while_wifi_cannot_be_joined(sim):
+    sim.at(30, lambda: setattr(sim, "join_fails", True))
+    sim.run(400)
+    # Each retry blocks the loop for up to ~30 s; there must be gaps between.
+    tries = [i for i, line in enumerate(sim.log) if "WiFi dropped" in line]
+    seconds = [float(sim.log[i][1:].split("s]")[0]) for i in tries]
+    ends = [float(sim.log[i][1:].split("s]")[0]) for i, line in enumerate(sim.log)
+            if "Not connected" in line]
+    assert len(seconds) >= 3
+    assert min(b - a for a, b in zip(seconds, seconds[1:])) >= 40
+    assert ends

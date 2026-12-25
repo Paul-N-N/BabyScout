@@ -117,6 +117,7 @@ class Sim:
         self.end_ms = None
         self.events = []
         self.wifi = True
+        self.join_fails = False  # the network is visible but cannot be joined
         self.ntp = True
         self.synced = False
         self.scan = [(b"home",)]
@@ -269,7 +270,7 @@ class Sim:
                 self.joined = False
 
             def isconnected(self):
-                if not sim.wifi:
+                if not sim.wifi or sim.join_fails:
                     self.joined = False
                 return self.joined
 

@@ -39,6 +39,11 @@ def led_on():
     _status_led.on()
 
 
+def led_off():
+    """Turn the status LED off (not connected)."""
+    _status_led.off()
+
+
 def set_keepalive_load(enabled):
     """
     Switch the optional power-bank keepalive load (see _keepalive above).

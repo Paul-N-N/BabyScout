@@ -194,7 +194,7 @@ There is no CI; run `make check` before deploying.
 | Not ready (WiFi is up) | `Waiting...` / `<reason>` | blinking while not ready |
 | Rejected / unreachable | `FAILED` / `<label>` / `<reason>` | failure pattern (ends dark) |
 | Home (after a result) | `<last event>` / `Pump <vol> ml` / `at 9:04P` | solid on |
-| WiFi down | `WiFi` / `reconnecting...` | blinking while not ready |
+| Connection lost | `Not connected` / `<reason>` (a running timer stays, with the reason below it) | off |
 | Idle for 5 minutes | panel off (even with a timer running) | solid on |
 | First press while panel off | wakes the panel only - press consumed, no action | solid on |
 | Any button/encoder input (panel on) | wakes instantly, then normal feedback | acknowledge blink |
@@ -254,8 +254,9 @@ The pump volume is written to flash only when it actually changes, about
 2 s after the knob stops turning (a slow multi-detent turn costs one write),
 using a temp-file + rename so a power loss can't corrupt `pump_volume.json`.
 
-The display is optional: if it is missing or stops answering, the app keeps
-running and the serial log remains the diagnostic channel.
+The display is optional: if it is missing, the app keeps running and the serial
+log remains the diagnostic channel. If it stops answering, the app looks for it
+again every minute.
 
 ## Troubleshooting
 
