@@ -93,8 +93,8 @@ and the +V pin is not used (leave it unconnected).
 | GND | common | GND | any GND pin (e.g. 23 or 38) |
 
 - Turn = set pump volume, ±5 ml per detent, clamped 10–500 ml
-- Volume **auto-saves** ~0.8 s after you stop turning (one flash write per
-  adjustment) and shows `Volume saved / N ml` on the OLED
+- Volume **auto-saves** ~2 s after you stop turning (one flash write per
+  adjustment)
 - Center press (hold ≥ 150 ms) = fire the Breast Pump action (start/stop +
   record at that volume), same OK/FAILED feedback as the keys
 - With the encoder unplugged the pull-ups hold all three lines HIGH and the
@@ -174,19 +174,19 @@ the loop momentarily blocked in a network call during a pulse).
 ## 6) Quick sanity checks after wiring
 
 1. **Power on.** OLED shows a 1 s splash box, then
-   `BabyScout / starting up...` → `Waiting...` → `BabyScout ready / press a button`.
+   `BabyScout / starting up...` → `Waiting...` → `BabyScout ready / Pump N ml`.
    Onboard LED blinks while waiting, solid when ready.
-2. **Turn the knob** → `Pump Volume / N ml` live-updates; stop turning →
-   `Volume saved / N ml`.
+2. **Turn the knob** → `Pump Volume / N ml` live-updates, 5 ml per
+   click, and is saved ~2 s after you stop.
 3. **Center press (hold ~0.2 s)** → Breast Pump fires: the screen flashes
    `Breast Pump / recording...`, then `Breast Pump / started` (or
    `Breast Pump / ended <duration>` on the second press). A failure shows
    `FAILED / Breast Pump`.
 4. **Press any key** → the screen shows `<label> / recording...`, then
    `Recorded / <label>` (diapers) or `<label> / started` (timed actions).
-   A failure shows `FAILED / <label>`.
+   A failure shows `FAILED / <label>` and the reason.
 5. **Reboot** → the pump volume is still there.
-6. **Leave it idle for 5 minutes** (no timer running) → the screen powers
+6. **Leave it idle for 5 minutes** (even with a timer running) → the screen powers
    off; press any button or turn the knob to wake it instantly.
 
 Host-side tests and deployment (from the repo root):

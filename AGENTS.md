@@ -7,12 +7,14 @@ Hardened fork of the upstream BabyScout Pico W baby-tracking keypad: more button
 - Deploy: flash via serial (see README Setup) — hardware step, ask-first territory
 
 ## Testing
+Built-in exceptions cannot take attributes on MicroPython (`e.code = 400` fails), and `ticks_diff()` is only valid for ~6 days; CPython tests do not show either.
+Do not use `mpremote mount` to try code on the device: an interrupted run froze it until it was unplugged.
 Host pytest suite must pass; on-device verification is manual (document in commit/PR what was flashed and observed).
 
 ## Project structure
-- `firmware/` + root modules — device code (MicroPython); `tests/` — host-side unit tests
+- `main.py` (entry point, crash restart), `app.py` (the app), `lib/`, `picoconnection/` — device code (MicroPython); `tests/` — host-side tests, incl. whole-app tests on a simulated Pico (`tests/sim.py`)
 - `wiring.md` — pinout/diagram source of truth; `README.md` — fork differences + setup
-- `secrets.json.template` — config template (real secrets.json is gitignored)
+- `secrets.example.json` — config template (real secrets.json is gitignored)
 
 ## Code style
 Match upstream code style; keep hardware constants in one config place; every wiring change updates `wiring.md` in the same commit. Conventional commits for all fork work (hook + CI enforce).

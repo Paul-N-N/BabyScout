@@ -179,7 +179,10 @@ make compile   # py_compile every source file
 make check     # both
 ```
 
-There is no CI; run `make check` before deploying.
+`tests/sim.py` runs the whole app on a simulated Pico, OLED and BabyBuddy, so
+faults such as lost replies, outages and long uptimes can be tested without
+hardware. CI runs `make check` on pull requests and on `main`; run it before
+deploying too.
 
 ## Display and LED states
 
