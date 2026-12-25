@@ -8,8 +8,7 @@ jobs:
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - run: python -m pip install pytest==9.1.1
-      - run: make check PYTHON=python
+      # The image's own Python: the runner's cached setup-python builds need a
+      # newer glibc than ubuntu-22.04 has.
+      - run: python3 -m pip install pytest==9.1.1
+      - run: make check
