@@ -13,6 +13,7 @@ Household users (one hand, half asleep) and the maintainer flashing/configuring 
 - Button/encoder input incl. press-vs-hold semantics and wake behavior
 - Every knob click changes the volume by one step, including while the device is busy
 - OLED rendering (timers, clock, since/at timestamps)
+- The home screen keeps the last event and its time together, never cut off, with the pump volume on the bottom line
 - BabyBuddy sync over Wi-Fi with idle self-recovery
 - The screen and LED never claim "ready" while BabyBuddy cannot be reached (WiFi down, or 3 failed checks in a row); they recover by themselves
 - Failures name their real cause on the OLED (WiFi, network, Cloudflare Access, token, server); never a generic or misleading one

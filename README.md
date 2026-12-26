@@ -212,7 +212,7 @@ deploying too.
 | Timer ended | `<label>` / `ended 45s` | success pattern |
 | Not ready (WiFi is up) | `Waiting...` / `<reason>` | blinking while not ready |
 | Rejected / unreachable | `FAILED` / `<label>` / `<reason>` | failure pattern (ends dark) |
-| Home (after a result) | `<last event>` / `Pump <vol> ml` / `at 9:04P` | solid on |
+| Home (after a result) | `Sleep 3h 05m` / `ended 9:04P` / `Pump <vol> ml` | solid on |
 | Connection lost | `Not connected` / `<reason>` (a running timer stays, with the reason below it) | off |
 | Idle for 5 minutes | panel off (even with a timer running) | solid on |
 | First press while panel off | wakes the panel only - press consumed, no action | solid on |
@@ -269,10 +269,11 @@ time-boxed to 3 s on the build this app was developed against, via
 `ntptime.timeout`; on stock MicroPython it is bounded by the socket's own
 timeout).
 
-The **bottom line** (the spare 4th line) shows *when*: a running timer shows
-`since 9:41P` (from the API's start time, so phone-started timers count up
-for real), and the home screen shows `at 9:04P` for the last event. Both are
-blank until the clock has synced.
+A running timer shows `since 9:41P` on the **bottom line** (from the API's
+start time, so phone-started timers count up for real). The home screen shows
+the last event with its time below it, e.g. `Sleep 3h 05m` / `ended 9:04P` or
+`Wet Diaper` / `recorded 9:04P`, and the pump volume on the bottom line. Times
+are left out until the clock has synced.
 
 The pump volume is written to flash only when it actually changes, about
 2 s after the knob stops turning (a slow multi-detent turn costs one write),

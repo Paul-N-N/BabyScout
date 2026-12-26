@@ -129,7 +129,7 @@ class Display:
                 if d:
                     self.buf.text(d, 0, 36, 1)
                 if f:
-                    self.buf.text(f, 0, 48, 1)
+                    self.buf.text(f, 0, 52, 1)
             else:
                 # 4-row panel: header at the top, then title/detail. No foot
                 # line - all four rows are already used.

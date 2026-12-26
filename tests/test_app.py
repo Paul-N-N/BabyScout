@@ -11,7 +11,31 @@ def test_diaper_press_is_recorded(sim):
     sim.press("Wet Diaper", 20)
     sim.run(30)
     assert sim.server.entries == [("changes", {"wet": True, "solid": False, "child": 1})]
-    assert "Recorded Wet Dia" in sim.lines
+    assert sim.lines[1:] == ["Wet Diaper", "recorded 9:00A", "Pump 100 ml"]
+
+
+def test_home_screen_shows_what_when_then_pump(sim):
+    sim.press("Sleep", 20)
+    sim.press("Sleep", 11110)  # wakes the screen
+    sim.press("Sleep", 11130)
+    sim.run(11145)
+    assert sim.lines[1:] == ["Sleep 3h 05m", "ended 12:05P", "Pump 100 ml"]
+
+
+def test_home_screen_fits_a_long_name_and_duration(sim):
+    sim.press("Right Breast", 20)
+    sim.press("Right Breast", 3910)  # wakes the screen
+    sim.press("Right Breast", 3930)
+    sim.run(3945)
+    assert sim.lines[1:] == ["Right Breast", "1h 05m, 10:05A", "Pump 100 ml"]
+
+
+def test_home_screen_without_a_clock_leaves_the_time_out(sim):
+    sim.ntp = False
+    sim.press("Sleep", 20)
+    sim.press("Sleep", 80)
+    sim.run(95)
+    assert [line for line in sim.lines if line] == ["Sleep 1m", "ended", "Pump 100 ml"]
 
 
 def test_sleep_starts_and_stops(sim):

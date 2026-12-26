@@ -25,7 +25,7 @@ WLAN_VARIABLES = retrieve_auth_variables(join_path(os.getcwd(), "secrets.json"))
 # settle plus a scan, so doing it first would leave the screen blank at boot.
 # Graceful by design: a missing or broken display is a no-op (see
 # lib/display.py), so this can never prevent the app from working.
-from lib.display import display, DISPLAY_WIDTH
+from lib.display import display, DISPLAY_WIDTH, DISPLAY_HEIGHT
 
 # Boot splash (1 s): also doubles as a display self-test - it exercises the
 # full-panel fill, fill_rect and text paths on the real panel before anything
@@ -95,8 +95,8 @@ last_clock_ok = None
 clock_synced = False
 _last_clock_error_log = None
 offline_reason = None  # why BabyBuddy cannot be reached (None = it can)
-last_event = None  # last recorded/ended activity, shown on the home screen
-last_event_at = None  # wall-clock epoch of last_event (for "at HH:MM")
+last_event = None  # (label, what happened, elapsed ms or None) for the home screen
+last_event_at = None  # wall-clock epoch of last_event (None = clock not set)
 
 
 def _no_display(*args):
@@ -267,24 +267,56 @@ last_saved_volume = pump_volume
 log("Pump volume: " + str(pump_volume) + " ml (knob = adjust, auto-saves; center press = breast pump)")
 
 
+def _first_fit(*lines):
+    """The first line that fits the panel (the last one if none does)."""
+    for line in lines:
+        if len(line) <= DISPLAY_WIDTH // 8:
+            break
+    return line
+
+
+def event_lines():
+    """
+    The last event as two lines, what and when, e.g.
+      "Sleep 3h 05m" / "ended 12:53A"
+      "Wet Diaper"   / "recorded 12:53A"
+    A name too long to share its line gives "Right Breast" / "1h 05m, 12:53A".
+    """
+    label, what, elapsed = last_event
+    when = "" if last_event_at is None else fmt_time(last_event_at)
+    if elapsed is not None:
+        # Without the seconds (once past a minute) it fits beside most names.
+        ran = fmt_duration(elapsed)
+        if " " in ran:
+            ran = ran[:ran.rfind(" ")]
+        title = label + " " + ran
+        if len(title) <= DISPLAY_WIDTH // 8:
+            label = title
+        else:
+            what = ran + ("," if when else "")
+    return label, _first_fit((what + " " + when).strip(), what)
+
+
 def home_screen():
     """
-    The idle screen: the last recorded/ended event (or a ready message) plus
-    the current pump volume, so the knob's setting is visible without
-    touching it. The 4th line shows WHEN the last event happened (if the
-    clock is synced). While BabyBuddy cannot be reached it says why instead.
-    Called at boot, and again whenever a status note
-    expires with no running timer.
+    The idle screen: the last event and when it happened (or a ready message),
+    with the current pump volume on the bottom line, so the knob's setting is
+    visible without touching it. While BabyBuddy cannot be reached it says why
+    instead. Called at boot, and again whenever a status note expires with no
+    running timer.
     """
     if offline_reason:
         # Never claim "ready" while a press could not be recorded.
         display.text("Not connected", offline_reason)
         return
-    detail = "Pump " + str(pump_volume) + " ml"
-    foot = None
-    if last_event and last_event_at is not None:
-        foot = "at " + fmt_time(last_event_at)
-    display.text(last_event or "BabyScout ready", detail, foot)
+    pump = "Pump " + str(pump_volume) + " ml"
+    if not last_event:
+        display.text("BabyScout ready", pump)
+        return
+    title, detail = event_lines()
+    if DISPLAY_HEIGHT < 64:
+        detail = pump  # no 4th line
+    display.text(title, detail, pump)
 
 
 def wait_for_babybuddy():
@@ -465,14 +497,14 @@ def wake_display():
         log("Display on")
 
 
-def note(title, detail=None, remember=False, foot=None):
+def note(title, detail=None, event=None, foot=None):
     """
     Show a status message and hold it for a few seconds, even while a running
     timer would otherwise repaint the screen every second.
 
-    remember: also store the line as last_event so the home screen can show
-        what just happened after the note expires (results only - transient
-        "recording..." / "reconnecting..." lines do not).
+    event: (label, what happened, elapsed ms or None), kept so the home screen
+        can show it after the note expires (results only - transient
+        "recording..." / "reconnecting..." lines have none).
     foot: optional small 4th line (why an action failed).
     """
     global note_hold_until
@@ -481,9 +513,8 @@ def note(title, detail=None, remember=False, foot=None):
     wake_display()
     display.text(title, detail, foot)
     note_hold_until = time.ticks_add(time.ticks_ms(), 4000)
-    if remember:
-        text = title if not detail else title + " " + detail
-        last_event = text[:DISPLAY_WIDTH // 8]
+    if event:
+        last_event = event
         # Wall-clock time of the event, so the home screen can show "at HH:MM".
         # None while the clock has never synced (no past time to show).
         last_event_at = int(time.time()) if clock_synced else None
@@ -491,13 +522,21 @@ def note(title, detail=None, remember=False, foot=None):
 
 def _ended_detail(elapsed):
     """
-    "ended <duration>" for the OLED, falling back to the bare duration when the
-    full string would not fit the 16-char line (e.g. very long timers).
+    "ended <duration>" for the OLED ("ended" if unknown), falling back to the
+    bare duration when it would not fit the 16-char line (very long timers).
     """
+    if elapsed is None:
+        return "ended"
     detail = "ended " + fmt_duration(elapsed)
     if len(detail) > DISPLAY_WIDTH // 8:
         detail = fmt_duration(elapsed)
     return detail
+
+
+def note_ended(ended):
+    """Say that a tracked timer has ended."""
+    elapsed = _elapsed(ended)
+    note(ended["label"], _ended_detail(elapsed), event=(ended["label"], "ended", elapsed))
 
 
 def note_timer_result(result, start_ms=None):
@@ -527,24 +566,24 @@ def note_timer_result(result, start_ms=None):
             # None while the clock has never synced.
             "since": int(time.time()) if clock_synced else None,
         }
-        note(label, "started", remember=True)
+        note(label, "started", event=(label, "started", None))
     else:
         ended = active_timer
         if ended and ended["id"] == result.get("id"):
             active_timer = None
-            note(label, _elapsed_detail(ended), remember=True)
+            note_ended(ended)
         else:
             # Not the one on screen (another timer still is).
-            note(label, "ended", remember=True)
+            note(label, "ended", event=(label, "ended", None))
 
 
-def _elapsed_detail(ended):
-    """"ended <duration>" for a tracked timer, or "ended" if unknown."""
+def _elapsed(ended):
+    """How long a tracked timer ran, in ms, or None if unknown."""
     if ended["start_ms"] is not None:
-        return _ended_detail(time.ticks_diff(time.ticks_ms(), ended["start_ms"]))
-    if ended["since"] is not None and clock_synced:
-        return _ended_detail((int(time.time()) - ended["since"]) * 1000)
-    return "ended"
+        return time.ticks_diff(time.ticks_ms(), ended["start_ms"])
+    if ended.get("since") is not None and clock_synced:
+        return (int(time.time()) - ended["since"]) * 1000
+    return None
 
 
 def show_idle():
@@ -593,7 +632,7 @@ def refresh_timer_state():
                 return
             ended = active_timer
             active_timer = None
-            note(ended["label"], _elapsed_detail(ended), remember=True)
+            note_ended(ended)
         if not timers:
             return
         timer = newest(timers)
@@ -667,7 +706,7 @@ def _handle_action(action, label, timed=False, press_ts=None):
         if isinstance(result, dict) and "started" in result:
             note_timer_result(result, start_ms=press_ts)
         else:
-            note("Recorded", label, remember=True)
+            note("Recorded", label, event=(label, "recorded", None))
         led_signal_success()
     except Exception as e:
         code = getattr(e, "code", None)
@@ -678,12 +717,12 @@ def _handle_action(action, label, timed=False, press_ts=None):
                 # Scout cleared that timer. After any other rejection it is
                 # still running, and stays on the screen.
                 drop_timer_tracking()
-            note("FAILED", label, remember=True, foot=error_reason(e))
+            note("FAILED", label, event=(label, "FAILED", None), foot=error_reason(e))
             led_signal_failure()
             return
         if isinstance(e, NotConfirmed):
             log(str(e) + " - check BabyBuddy before pressing again.")
-            note("Not confirmed", label, remember=True, foot=error_reason(e))
+            note("Not confirmed", label, event=(label, "Not confirmed", None), foot=error_reason(e))
             led_signal_failure()
             return
         log("Action failed (" + str(e) + ") - checking connection...")
@@ -706,11 +745,11 @@ def _handle_action(action, label, timed=False, press_ts=None):
             if isinstance(retry_result, dict) and "started" in retry_result:
                 note_timer_result(retry_result, start_ms=press_ts)
             else:
-                note("Recorded", label, remember=True)
+                note("Recorded", label, event=(label, "recorded", None))
             led_signal_success()
         else:
             log("NOT recorded (" + reason + ") - please log this in BabyBuddy manually.")
-            note("FAILED", label, remember=True, foot=reason)
+            note("FAILED", label, event=(label, "FAILED", None), foot=reason)
             led_signal_failure()
 
 
