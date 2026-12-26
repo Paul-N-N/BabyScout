@@ -96,6 +96,8 @@ app.py                  the app: boot, buttons, encoder, display, loop
 lib/scout.py            BabyBuddy API client + timer start/stop logic
 lib/utils.py            secrets loading/cache, logging, duration formatting
 lib/display.py          optional SSD1306 OLED (missing display is a no-op)
+lib/https.py            certificate checks for every HTTPS request
+certs/                  root CAs it trusts
 lib/timers.py           which running timer the display follows
 lib/pin.py              buttons, status LED, debounce
 lib/encoder.py          EC11 quadrature decoder
@@ -150,6 +152,20 @@ your port with `PORT=...` in the commands.
    The script copies every source file, reads each one back, byte-compares it,
    and resets the Pico. Use `make verify PORT=COM6` to check an existing device
    without changing it.
+
+### HTTPS certificates
+
+With an `https://` address, the Pico checks the server's certificate before
+sending any token. The root CAs used by Cloudflare and Let's Encrypt are
+included in `certs/`. For a self-signed certificate or another CA, copy that CA
+certificate (PEM or DER) to the Pico; deploying won't remove it:
+
+```bash
+python.exe -m mpremote connect COM6 cp my-ca.pem :certs/my-ca.pem
+```
+
+The certificate must cover the name used in `BASE_URL`. An `http://` address
+works too, but sends the tokens unencrypted: use it only on a network you trust.
 
 **Power bank operation (optional):** most USB power banks auto-off below
 ~50–150 mA, and this device idles under that. An optional inline USB dongle
@@ -208,6 +224,11 @@ The `<reason>` line says what is actually wrong:
 - `No DNS/network` — on WiFi, but the BabyBuddy host can't be found or routed to.
 - `No reply` — connection refused, dropped or timed out.
 - `TLS error` — the HTTPS handshake failed.
+- `Bad certificate` — the server couldn't prove it is your BabyBuddy, so
+  nothing was sent. See *HTTPS certificates*; the serial log has the cause.
+- `Clock not set` — certificates can't be checked until the time is known. It
+  retries by itself; if it stays, the network is blocking NTP (UDP port 123).
+- `No CA certs` — `certs/` is missing on the Pico: run `make deploy`.
 - `Access blocked` — Cloudflare Access is answering instead of BabyBuddy. Add
   a service token to `AUTHORIZATION` in `secrets.json`, as
   `CF-Access-Client-Id` and `CF-Access-Client-Secret`, and allow it with a

@@ -1,4 +1,5 @@
 from lib import utils
+from lib.https import CertificateError  # importing it turns on certificate checks
 import urequests as requests
 import ujson as json
 import uos as os
@@ -57,8 +58,11 @@ class NotConfirmed(Exception):
 def _may_have_arrived(error):
     """
     False only when the request certainly did not take effect: BabyBuddy
-    rejected it (4xx), or it was never sent (no DNS, no route, refused).
+    rejected it (4xx), or it was never sent (no DNS, no route, refused, or a
+    server that failed the certificate check).
     """
+    if isinstance(error, CertificateError):
+        return False
     code = getattr(error, "code", None)
     if code is not None:
         return not 400 <= code < 500

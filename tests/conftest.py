@@ -38,6 +38,10 @@ if not hasattr(_time, "ticks_ms"):
 if "urequests" not in sys.modules:
     sys.modules["urequests"] = types.ModuleType("urequests")
 
+if "tls" not in sys.modules:
+    sys.modules["tls"] = types.SimpleNamespace(
+        PROTOCOL_TLS_CLIENT=1, CERT_NONE=0, CERT_REQUIRED=2, SSLContext=None)
+
 if "micropython" not in sys.modules:
     micropython = types.ModuleType("micropython")
     micropython.const = lambda value: value

@@ -11,9 +11,10 @@ from lib.utils import (retrieve_auth_variables, join_path, auth_variables_valid,
                        partial, log, fmt_duration, fmt_clock, fmt_time, iso_to_epoch)
 from picoconnection import PicoConnection
 from lib.scout import connect_to_baby_buddy, error_reason, NotConfirmed, TOO_LONG
+from lib.https import CLOCK_NOT_SET
 from lib.timers import still_running, newest, follow
 
-APP_VERSION = "2.1"
+APP_VERSION = "2.2"
 
 # Retrieve WLAN Variables from secrets.json
 WLAN_VARIABLES = retrieve_auth_variables(join_path(os.getcwd(), "secrets.json"))
@@ -86,6 +87,9 @@ CLOCK_RETRY_MS = 5 * 60 * 1000
 CLOCK_STALE_MS = 24 * 60 * 60 * 1000
 CLOCK_ERROR_LOG_MS = 30 * 60 * 1000
 NTP_TIMEOUT_S = 3  # bounds ntptime.settime() so a dead network cannot hang the loop
+# Tried in turn: without the time, certificates cannot be checked.
+NTP_HOSTS = ("pool.ntp.org", "time.cloudflare.com")
+_ntp_failures = 0
 last_clock_attempt = None
 last_clock_ok = None
 clock_synced = False
@@ -173,11 +177,14 @@ def sync_clock():
     """
     global clock_synced, last_clock_attempt, last_clock_ok
     global _last_clock_error_log
+    global _ntp_failures
     last_clock_attempt = time.ticks_ms()
     try:
+        ntptime.host = NTP_HOSTS[_ntp_failures % len(NTP_HOSTS)]
         ntptime.timeout = NTP_TIMEOUT_S
         ntptime.settime()
     except Exception as e:
+        _ntp_failures += 1
         now = time.ticks_ms()
         # Throttle: a device with no NTP route would otherwise log every retry.
         if (_last_clock_error_log is None
@@ -306,7 +313,7 @@ def wait_for_babybuddy():
             continue
         _wifi_rounds_failed = 0
         display.text("Waiting...", reason or "BabyBuddy...")
-        if clock_due():
+        if clock_due() or reason == CLOCK_NOT_SET:
             sync_clock()
         try:
             # One attempt per round (the loop below is the retry) keeps this

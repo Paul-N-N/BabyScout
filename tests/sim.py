@@ -120,6 +120,7 @@ class Sim:
         self.join_fails = False  # the network is visible but cannot be joined
         self.ntp = True
         self.synced = False
+        self.ntp_hosts = []  # every server asked for the time
         self.scan = [(b"home",)]
         self.scan_error = None
         self.levels = {}
@@ -281,6 +282,7 @@ class Sim:
                 return ("10.0.0.2", "", "", "")
 
         def settime():
+            sim.ntp_hosts.append(sys.modules["ntptime"].host)
             sim.advance(100)
             if not (sim.ntp and sim.wifi):
                 raise OSError(TIMEDOUT)
@@ -324,9 +326,11 @@ class Sim:
                 return sim.server.request(method, url, headers, data, timeout)
             return call
 
+        # lib.https replaces tls: put the original back after the run.
+        context.setitem(sys.modules, "tls", sys.modules["tls"])
         module("machine", Pin=Pin, I2C=I2C, reset=reset)
         module("network", WLAN=WLAN, STA_IF=0)
-        module("ntptime", settime=settime, timeout=1)
+        module("ntptime", settime=settime, timeout=1, host="pool.ntp.org")
         module("urequests", get=http("get"), post=http("post"), delete=http("delete"))
         module("lib.ssd1306", SSD1306_I2C=Panel)
         context.setattr(sys, "print_exception",

@@ -9,6 +9,7 @@ Hardened fork of the upstream BabyScout Pico W baby-tracking keypad: more button
 ## Testing
 Built-in exceptions cannot take attributes on MicroPython (`e.code = 400` fails), and `ticks_diff()` is only valid for ~6 days; CPython tests do not show either.
 Do not use `mpremote mount` to try code on the device: an interrupted run froze it until it was unplugged.
+`lib/https.py` relies on `requests` importing `tls` on every call. After a MicroPython upgrade, check on the device that a bad certificate (e.g. `expired.badssl.com`) is still refused.
 Host pytest suite must pass; on-device verification is manual (document in commit/PR what was flashed and observed).
 
 ## Project structure

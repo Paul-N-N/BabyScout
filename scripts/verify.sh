@@ -18,10 +18,19 @@ if [ -z "${MPREMOTE:-}" ]; then
 fi
 
 FILES=(
+    certs/GTS_Root_R1.der
+    certs/GTS_Root_R4.der
+    certs/ISRG_Root_X1.der
+    certs/ISRG_Root_X2.der
+    certs/SSL.com_TLS_ECC_Root_CA_2022.der
+    certs/SSL.com_TLS_RSA_Root_CA_2022.der
+    certs/Sectigo_Public_Server_Authentication_Root_E46.der
+    certs/Sectigo_Public_Server_Authentication_Root_R46.der
     app.py
     lib/__init__.py
     lib/display.py
     lib/encoder.py
+    lib/https.py
     lib/pin.py
     lib/scout.py
     lib/ssd1306.py
